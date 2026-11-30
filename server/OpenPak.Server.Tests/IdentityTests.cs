@@ -149,4 +149,53 @@ public class IdentityTests
         var resp = master.Authenticate(new OperationRequest(230, new() { { 221, token } }));
         Assert.Equal(-3, resp.ReturnCode);
     }
+
+    [Fact]
+    public async Task NameServer_authenticates_public_OpenPak_peer_when_adapter_is_wired()
+    {
+        var accounts = TestAccounts.Create();
+        var handler = new StubHttpHandler(_ => new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK)
+        {
+            Content = new System.Net.Http.StringContent("{\"pid\":1822118782,\"country\":\"PT\",\"baas_user_id\":\"u1\"}",
+                System.Text.Encoding.UTF8, "application/json"),
+        });
+        var nodes = new NodeDirectory(new System.Net.Http.HttpClient(handler), null, null, "http://baas.test", "k");
+        var queue = new System.Collections.Concurrent.ConcurrentQueue<Action>();
+        var ns = new NameServerHandler("145.241.199.19:5055", Secret, accounts,
+            post: queue.Enqueue, accountIdentities: new AccountIdentityRegistry(), nodes: nodes);
+
+        var claims = System.Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(
+                "{\"openpak\":\"nx2.MTgyMjExODc4Mi50b2JhZ2luLjE3OTI0NzkyMzM.c2lnbmF0dXJl\"}"))
+            .TrimEnd('=').Replace('+', '-').Replace('/', '_');
+        var publicRemote = new System.Net.IPEndPoint(System.Net.IPAddress.Parse("203.0.113.10"), 40000);
+        var peer = new PeerConnection("NameServer", publicRemote, ns, (_, _) => { });
+        OperationResponse? resp = null;
+        peer.OnResponse = r => resp = r;
+
+        ns.OnOperationRequest(peer, new OperationRequest(230, new()
+        {
+            { 224, "d5750eb9-cd08-4683-8acb-ab4eaff437ed" }, { 220, "0.82" }, { 210, "eu" },
+            { 217, (byte)0 },
+            { 216, $"jwt=eyJhbGciOiJIUzI1NiJ9.{claims}.c2ln" },
+        }));
+
+        for (var i = 0; i < 50 && resp is null; i++)
+        {
+            while (queue.TryDequeue(out var a)) a();
+            if (resp is null) await Task.Delay(10);
+        }
+
+        Assert.NotNull(resp);
+        Assert.Equal(0, resp!.ReturnCode);
+        Assert.Equal("145.241.199.19:5055", resp.Parameters[230]);
+        Assert.StartsWith("openpak:", (string)resp.Parameters[PUserId]);
+    }
+
+    private sealed class StubHttpHandler(Func<System.Net.Http.HttpRequestMessage, System.Net.Http.HttpResponseMessage> fn)
+        : System.Net.Http.HttpMessageHandler
+    {
+        protected override Task<System.Net.Http.HttpResponseMessage> SendAsync(
+            System.Net.Http.HttpRequestMessage request, System.Threading.CancellationToken cancellationToken)
+            => Task.FromResult(fn(request));
+    }
 }
