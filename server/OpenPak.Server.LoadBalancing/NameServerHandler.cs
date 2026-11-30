@@ -137,25 +137,46 @@ public sealed class NameServerHandler : IOperationHandler
         var claimed = request.Parameters.TryGetValue(PUserId, out var u) && u is string s ? s : null;
         var validId = SteamId.IsValidIndividual(claimed) ? claimed! : null;
 
-        // LAN/loopback (when allowed): legacy unverified path — accept the asserted id (or a throwaway guid).
-        if (_allowAnonymousLan && _isLan(peer.Remote))
+        // OpenPak Switch / emulator credential carried in Photon custom-auth params (e.g. "token=<jwt>" or bare JWT).
+        // With the Switch adapter wired (_nodes.RequiresLink), the credential is verified against nx-baas (and the
+        // account core link/ban state) before a Master/Game token is minted, so public peers authenticate through
+        // OpenPak rather than Steam (required once openpak-photon uses Network=host and sees real public client IPs).
+        if (_accountIdentities is not null
+            && request.Parameters.TryGetValue(PAuthenticationParams, out var rawParams)
+            && rawParams is string authenticationParams
+            && AccountIdentityRegistry.ExtractToken(authenticationParams) is { } openpakIdentity)
         {
-            if (_accountIdentities is not null
-                && request.Parameters.TryGetValue(PAuthenticationParams, out var rawParams)
-                && rawParams is string authenticationParams
-                && AccountIdentityRegistry.ExtractToken(authenticationParams) is { } bsDid)
+            if (_nodes is { RequiresLink: true })
             {
-                var userId = _accountIdentities.Register(bsDid);
+                if (_keys.IsShippedDefault && !_isLan(peer.Remote))
+                {
+                    Log.Warn("NameServer", $"{peer.PeerTag} public auth refused: Server.Secret is the shipped default — " +
+                                           "a verified identity would be forgeable. Set a strong Server.Secret.");
+                    peer.SendResponse(Fail(op, "Server is not configured for public authentication")); return;
+                }
+                var userId = _accountIdentities.Register(openpakIdentity);
+                // The Master needs the country by the time this peer creates a room; ask now.
+                _ = _nodes.PrefetchCountryAsync(userId, openpakIdentity, peer.Remote.Address);
+                _ = RespondUnlessBanned(peer, userId, openpakIdentity, _nodes, op);
+                return;
+            }
+            if (_allowAnonymousLan && _isLan(peer.Remote))
+            {
+                var userId = _accountIdentities.Register(openpakIdentity);
                 if (_nodes is null)
                 {
                     Respond(peer, userId, verified: false, op);
                     return;
                 }
-                // The Master needs the country by the time this peer creates a room; ask now.
-                _ = _nodes.PrefetchCountryAsync(userId, bsDid, peer.Remote.Address);
-                _ = RespondUnlessBanned(peer, userId, bsDid, _nodes, op);
+                _ = _nodes.PrefetchCountryAsync(userId, openpakIdentity, peer.Remote.Address);
+                _ = RespondUnlessBanned(peer, userId, openpakIdentity, _nodes, op);
                 return;
             }
+        }
+
+        // LAN/loopback (when allowed): legacy unverified path — accept the asserted id (or a throwaway guid).
+        if (_allowAnonymousLan && _isLan(peer.Remote))
+        {
             // No credential at all: an anonymous player. Refused once the Switch adapter is attached
             // (production); loopback test rigs and adapter-less LAN servers keep the legacy path.
             if (_nodes is { RequiresLink: true } && !TrustedNetwork.IsLoopback(peer.Remote))
