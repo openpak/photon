@@ -3,6 +3,10 @@
 Generated from git history on 2026-09-15. `git log` stays the source
 of truth; this file is the readable summary.
 
+## v0.20.4 — 2026-12-01
+
+- Auto-start Quantum 2.2 simulation as soon as both `SessionConfig` and `RuntimeConfig` arrive (`openpak/prds#12`): Quantum 2.2 clients (including Stumble Guys 0.82) never send `StartRequest` (21) after answering the server's `SessionConfig` + `RuntimeConfig` requests; they wait for `SimulationStart` (5) immediately. Late joiners also receive `SimulationStart` right after `Joined`.
+
 ## v0.20.3 — 2026-12-01
 
 - Fix Quantum 2.1+/2.2 `Protocol.Joined` wire encoding (`openpak/prds#12`): `Photon.Deterministic.Protocol.Joined.Serialize` writes `Status` (int32) ONLY for protocol `>= 2.1.0.0` (and `Confirmed` bool ONLY for `< 2.1.0.0`), not both. Writing the extra `Confirmed` bit shifted the entire `Joined` + `SessionConfig`/`RuntimeConfig` request bitstream by 1 bit and stalled Stumble Guys right after `Quantum Join v2.2.0.0`.
