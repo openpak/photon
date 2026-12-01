@@ -157,7 +157,35 @@ public class QuantumHostTests
         var s = new QuantumBitReader(start.Payload);
         Assert.Equal(QuantumProtocol.SimulationStart, s.ReadByte());
         Assert.False(s.ReadBool());
-        s.ReadDouble();
+        Assert.Equal(0.0, s.ReadDouble(), 6);
         Assert.Equal(new byte[] { 9, 8, 7 }, s.ReadByteArray());
+    }
+
+    [Fact]
+    public void ServerTime_is_simulation_relative_even_after_long_server_uptime()
+    {
+        var now = 10_000.0;
+        var host = new QuantumHost((room, actor, code, payload, reliable) => _sent.Add((actor, code, payload, reliable)), () => now) { HardTolerance = 2 };
+        host.Feed("r", 1, QuantumProtocol.ProtocolEvent, Join(players: 2));
+        _sent.Clear();
+        host.Feed("r", 1, QuantumProtocol.ProtocolEvent, Configs(players: 2, fps: 30));
+
+        var start = Assert.Single(_sent);
+        var s = new QuantumBitReader(start.Payload);
+        Assert.Equal(QuantumProtocol.SimulationStart, s.ReadByte());
+        Assert.False(s.ReadBool());
+        Assert.Equal(0.0, s.ReadDouble(), 6);
+
+        _sent.Clear();
+        now += 1.5; // client takes 1.5s to load scene before sending first post-start message
+        host.Feed("r", 1, QuantumProtocol.InputEvent, Input(0, 1, new byte[] { 0x42 }));
+        now += 0.1; // 3 ticks at 30 fps
+        host.Tick();
+
+        var pkt = Assert.Single(_sent.Where(x => x.Code == QuantumProtocol.InputEvent));
+        var p = new QuantumBitReader(pkt.Payload);
+        p.ReadBits(32); // MaxPing
+        var serverTime = p.ReadDouble();
+        Assert.InRange(serverTime, 0.09, 0.11);
     }
 }
