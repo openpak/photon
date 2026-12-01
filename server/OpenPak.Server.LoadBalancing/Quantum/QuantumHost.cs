@@ -89,10 +89,13 @@ public sealed class QuantumRoom
     private readonly Dictionary<int, Queue<(byte[] Data, bool Command)>> _rpcs = new();
     private readonly Dictionary<int, TickInput> _last = new();
     private readonly LinkedList<byte[]> _recentBlocks = new();
+    private readonly Dictionary<int, byte[]> _history = new();
     private byte[]? _sessionConfig;     // DeterministicSessionConfig bits, as the first client sent them
     private int _sessionConfigBits;
     private byte[]? _runtimeConfig;
     private bool _started;
+    private bool _clockRunning;
+    private double _startedAt;
     private double _startTime;
     private int _initialTick;
     private int _confirmedTick;         // last tick broadcast
@@ -169,20 +172,26 @@ public sealed class QuantumRoom
                         if (!_rpcs.TryGetValue(slot, out var q)) _rpcs[slot] = q = new();
                         q.Enqueue((data, id == QuantumProtocol.Command));
                     }
+                    EnsureClockRunning();
                     break;
                 }
-                case QuantumProtocol.RttUpdate: r.ReadInt(); break;
+                case QuantumProtocol.RttUpdate: r.ReadInt(); EnsureClockRunning(); break;
                 case QuantumProtocol.TickChecksum: r.ReadInt(); r.ReadULong(); break;
                 case QuantumProtocol.InputMissing:
                 {
                     r.ReadInt();
+                    var wanted = new List<int>();
                     // TickMissing[]: presence bit, u16 count, {int tick, ulong mask (PlayerCount bits)}.
                     if (r.ReadBool())
                     {
                         var n = (int)r.ReadBits(16);
-                        for (var i = 0; i < n; i++) { r.ReadInt(); r.ReadBits(Math.Min(64, Math.Max(1, _playerCount))); }
+                        for (var i = 0; i < n; i++)
+                        {
+                            wanted.Add(r.ReadInt());
+                            r.ReadBits(Math.Min(64, Math.Max(1, _playerCount)));
+                        }
                     }
-                    ResendRecent(actor);
+                    ResendMissing(actor, wanted);
                     break;
                 }
                 case QuantumProtocol.Disconnect: r.ReadString(); break;
@@ -270,7 +279,9 @@ public sealed class QuantumRoom
         if (!_started)
         {
             _started = true;
-            _startTime = _host.Now;
+            _clockRunning = false;
+            _startedAt = _host.Now;
+            _startTime = _startedAt;
             _confirmedTick = _initialTick;
             Log.Info("Quantum", $"{Redact.Room(_room)} simulation started by actor {actor} at tick {_initialTick}");
         }
@@ -284,6 +295,14 @@ public sealed class QuantumRoom
         _host.Send(_room, actor, QuantumProtocol.ProtocolEvent, w.ToArray(), true);
     }
 
+    private void EnsureClockRunning()
+    {
+        if (!_started || _clockRunning) return;
+        _clockRunning = true;
+        _startTime = _host.Now;
+        Log.Info("Quantum", $"{Redact.Room(_room)} tick clock started");
+    }
+
     private readonly HashSet<int> _deferredStarts = new();
 
     // --- inputs (event 102) ---
@@ -292,6 +311,7 @@ public sealed class QuantumRoom
     /// (presence bit + u16 length + bytes), one rpc bit (always 0 from the client), 8-bit flags.</summary>
     internal void OnInputs(int actor, byte[] payload)
     {
+        EnsureClockRunning();
         var r = new QuantumBitReader(payload);
         while (r.BitsLeft >= 8 + 32 + 1 + 1 + 8)
         {
@@ -328,27 +348,49 @@ public sealed class QuantumRoom
         foreach (var a in _deferredStarts.ToArray())
             if (_sessionConfig is not null && _runtimeConfig is not null) { _deferredStarts.Remove(a); HandleStartRequest(a); }
         if (!_started || _startedActors.Count == 0) return;
+        if (!_clockRunning)
+        {
+            if (now - _startedAt < 5.0) return;
+            _clockRunning = true;
+            _startTime = now;
+            Log.Info("Quantum", $"{Redact.Room(_room)} tick clock started (fallback)");
+        }
         var serverTick = _initialTick + (int)((now - _startTime) * _updateFps);
-        var blocks = new List<byte[]>();
+        var blocks = new List<(int Tick, byte[] Block)>();
         while (_confirmedTick < serverTick)
         {
             var t = _confirmedTick + 1;
             _pending.TryGetValue(t, out var have);
             var allIn = _actorBySlot.Keys.All(s => have is not null && have.ContainsKey(s));
             if (!allIn && t > serverTick - _host.HardTolerance) break;
-            blocks.Add(EncodeTick(t, have));
+            blocks.Add((t, EncodeTick(t, have)));
             _pending.Remove(t);
             _confirmedTick = t;
         }
         if (blocks.Count == 0) return;
-        foreach (var b in blocks) { _recentBlocks.AddLast(b); if (_recentBlocks.Count > 8) _recentBlocks.RemoveFirst(); }
+        foreach (var (t, b) in blocks)
+        {
+            _recentBlocks.AddLast(b);
+            if (_recentBlocks.Count > 8) _recentBlocks.RemoveFirst();
+            _history[t] = b;
+            _history.Remove(t - 256);
+        }
         Broadcast(_recentBlocks.ToList());
     }
 
-    private void ResendRecent(int actor)
+    private void ResendMissing(int actor, List<int> wanted)
     {
-        if (_recentBlocks.Count == 0) return;
-        _host.Send(_room, actor, QuantumProtocol.InputEvent, Packet(_recentBlocks.ToList()), false);
+        var blocks = new List<byte[]>();
+        foreach (var t in wanted.OrderBy(x => x))
+            if (_history.TryGetValue(t, out var b)) blocks.Add(b);
+        if (blocks.Count == 0)
+        {
+            if (_recentBlocks.Count == 0) return;
+            _host.Send(_room, actor, QuantumProtocol.InputEvent, Packet(_recentBlocks.ToList()), false);
+            return;
+        }
+        for (var i = 0; i < blocks.Count; i += 8)
+            _host.Send(_room, actor, QuantumProtocol.InputEvent, Packet(blocks.GetRange(i, Math.Min(8, blocks.Count - i))), false);
     }
 
     private void Broadcast(List<byte[]> blocks)

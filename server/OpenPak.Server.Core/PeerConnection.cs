@@ -326,7 +326,7 @@ public sealed class PeerConnection
         // capture, where auth and the classic room events (EvJoin) are encrypted but every 100/101 event
         // is clear. Encrypting them is a wire mismatch the Fusion client may not apply as state. Other
         // events keep the connection's encryption.
-        bool fusionEvent = ev.Code is 100 or 101;
+        bool fusionEvent = ev.Code is 100 or 101 or 102;
         var msg = WireMessage.EventMessage(ev,
             encrypt: !fusionEvent && _crypto is { IsInitialized: true } c ? c.Encrypt : null);
         if (_rawSend is not null) _rawSend(msg);

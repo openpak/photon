@@ -3,6 +3,13 @@
 Generated from git history on 2026-09-15. `git log` stays the source
 of truth; this file is the readable summary.
 
+## v0.20.5 — 2026-12-01
+
+- Fix Quantum 2.2 tick stream delivery and startup race (`openpak/prds#12`):
+  - Send Quantum input events (code `102`) plaintext like codes `100`/`101` (`PeerConnection.RaiseEvent`).
+  - Anchor the `QuantumRoom` tick clock to the first post-`SimulationStart` client signal (`SetPlayerData`, `Input`, `Command`, or `RttUpdate`, with a 5 s fallback) so early ticks (starting at tick 1) are not evicted while the Switch client finishes initializing `QuantumRunner::StartGame` (~1.4 s).
+  - Retain a 256-tick history buffer in `QuantumRoom` so `InputMissing` resends the exact requested ticks instead of only the latest 8.
+
 ## v0.20.4 — 2026-12-01
 
 - Auto-start Quantum 2.2 simulation as soon as both `SessionConfig` and `RuntimeConfig` arrive (`openpak/prds#12`): Quantum 2.2 clients (including Stumble Guys 0.82) never send `StartRequest` (21) after answering the server's `SessionConfig` + `RuntimeConfig` requests; they wait for `SimulationStart` (5) immediately. Late joiners also receive `SimulationStart` right after `Joined`.
