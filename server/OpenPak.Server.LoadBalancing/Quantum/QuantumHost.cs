@@ -136,14 +136,23 @@ public sealed class QuantumRoom
                     var start = r.BitPosition;
                     var isNull = r.ReadBool();
                     if (!isNull) r.BitPosition = start + QuantumProtocol.SessionConfigBits;
-                    if (!requested && !isNull && _sessionConfig is null) StoreSessionConfig(payload, start, r.BitPosition - start);
+                    if (!requested && !isNull && _sessionConfig is null)
+                    {
+                        StoreSessionConfig(payload, start, r.BitPosition - start);
+                        TryAutoStart();
+                    }
                     break;
                 }
                 case QuantumProtocol.RuntimeConfig:
                 {
                     var requested = r.ReadBool();
                     var cfg = r.ReadByteArray();
-                    if (!requested && cfg is not null) _runtimeConfig ??= cfg;
+                    if (!requested && cfg is not null && _runtimeConfig is null)
+                    {
+                        _runtimeConfig = cfg;
+                        Log.Info("Quantum", $"{Redact.Room(_room)} runtime config: {cfg.Length}B");
+                        TryAutoStart();
+                    }
                     break;
                 }
                 case QuantumProtocol.StartRequest:
@@ -209,6 +218,14 @@ public sealed class QuantumRoom
         if (_sessionConfig is null) { w.WriteByte(QuantumProtocol.SessionConfig); w.WriteBool(true); w.WriteBool(true); }
         if (_runtimeConfig is null) { w.WriteByte(QuantumProtocol.RuntimeConfig); w.WriteBool(true); w.WriteByteArray(null); }
         _host.Send(_room, actor, QuantumProtocol.ProtocolEvent, w.ToArray(), true);
+        if (_sessionConfig is not null && _runtimeConfig is not null) HandleStartRequest(actor);
+    }
+
+    private void TryAutoStart()
+    {
+        if (_sessionConfig is null || _runtimeConfig is null) return;
+        foreach (var actor in _slotsByActor.Keys.ToArray())
+            if (!_startedActors.Contains(actor)) HandleStartRequest(actor);
     }
 
     private static bool IsLegacyJoinedProtocol(string? version) =>

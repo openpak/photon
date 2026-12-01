@@ -79,7 +79,8 @@ public class QuantumHostTests
         host.Feed("r", 2, QuantumProtocol.ProtocolEvent, Join(players: 2));
         _sent.Clear();
         host.Feed("r", 1, QuantumProtocol.ProtocolEvent, Configs(players: 2));
-        var start = Assert.Single(_sent);
+        Assert.Equal(2, _sent.Count);
+        var start = _sent.First(x => x.Actor == 1);
         var s = new QuantumBitReader(start.Payload);
         Assert.Equal(QuantumProtocol.SimulationStart, s.ReadByte());
         Assert.False(s.ReadBool());
@@ -87,6 +88,7 @@ public class QuantumHostTests
         Assert.Equal(new byte[] { 1, 2, 3 }, s.ReadByteArray());
         Assert.Equal(s.BitPosition + QuantumProtocol.SessionConfigBits, s.BitPosition + QuantumProtocol.SessionConfigBits);
         host.Feed("r", 2, QuantumProtocol.ProtocolEvent, new byte[] { QuantumProtocol.StartRequest });
+        Assert.Equal(2, _sent.Count); // idempotent: already started
         _sent.Clear();
 
         host.Feed("r", 1, QuantumProtocol.InputEvent, Input(0, 1, new byte[] { 0xAA }));
@@ -131,5 +133,31 @@ public class QuantumHostTests
         Assert.Equal(new byte[] { 1 }, p.ReadByteArray());
         Assert.Equal(new byte[] { 7 }, p.ReadByteArray());
         Assert.Equal((ulong)QuantumProtocol.FlagCommand, p.ReadBits(4));
+    }
+
+    [Fact]
+    public void Simulation_auto_starts_without_StartRequest_when_both_configs_arrive()
+    {
+        var host = Host();
+        host.Feed("r", 1, QuantumProtocol.ProtocolEvent, Join(players: 4));
+        _sent.Clear();
+        var w = new QuantumBitWriter();
+        w.WriteByte(QuantumProtocol.SessionConfig);
+        w.WriteBool(false); w.WriteBool(false);
+        w.WriteInt(0); w.WriteInt(4);
+        for (var i = 0; i < 5; i++) w.WriteBool(false);
+        w.WriteInt(0); w.WriteInt(0); w.WriteInt(0); w.WriteInt(30);
+        for (var i = 0; i < 13; i++) w.WriteInt(0);
+        w.WriteBool(false); w.WriteBool(true); w.WriteInt(7);
+        w.WriteByte(QuantumProtocol.RuntimeConfig);
+        w.WriteBool(false);
+        w.WriteByteArray(new byte[] { 9, 8, 7 });
+        host.Feed("r", 1, QuantumProtocol.ProtocolEvent, w.ToArray());
+        var start = Assert.Single(_sent);
+        var s = new QuantumBitReader(start.Payload);
+        Assert.Equal(QuantumProtocol.SimulationStart, s.ReadByte());
+        Assert.False(s.ReadBool());
+        s.ReadDouble();
+        Assert.Equal(new byte[] { 9, 8, 7 }, s.ReadByteArray());
     }
 }
