@@ -34,7 +34,7 @@ public class QuantumHostTests
         for (var i = 0; i < 5; i++) w.WriteBool(false);
         w.WriteInt(0); w.WriteInt(0); w.WriteInt(0);
         w.WriteInt(fps);
-        for (var i = 0; i < 13; i++) w.WriteInt(i);
+        for (var i = 0; i < 13; i++) w.WriteInt(0);
         w.WriteBool(false); w.WriteBool(false); w.WriteInt(0);
         w.WriteByte(QuantumProtocol.RuntimeConfig);
         w.WriteBool(false);
@@ -187,5 +187,63 @@ public class QuantumHostTests
         p.ReadBits(32); // MaxPing
         var serverTime = p.ReadDouble();
         Assert.InRange(serverTime, 0.09, 0.11);
+    }
+
+    [Fact]
+    public void RollbackWindow_sets_initial_tick_and_InputMissing_resends_requested_ticks()
+    {
+        var now = 500.0;
+        var host = new QuantumHost((room, actor, code, payload, reliable) => _sent.Add((actor, code, payload, reliable)), () => now) { HardTolerance = 2 };
+        host.Feed("r", 1, QuantumProtocol.ProtocolEvent, Join(players: 4));
+        _sent.Clear();
+
+        // SessionConfig with fps=30, checksumInterval=0, rollbackWindow=30, fixedSize=7.
+        var cfg = new QuantumBitWriter();
+        cfg.WriteByte(QuantumProtocol.SessionConfig);
+        cfg.WriteBool(false); cfg.WriteBool(false);
+        cfg.WriteInt(2); cfg.WriteInt(4);
+        for (var i = 0; i < 5; i++) cfg.WriteBool(false);
+        cfg.WriteInt(1); cfg.WriteInt(30); cfg.WriteInt(100);
+        cfg.WriteInt(30); // UpdateFPS
+        cfg.WriteInt(0);  // ChecksumInterval
+        cfg.WriteInt(30); // RollbackWindow -> start tick 30, ServerTime 1.0s
+        for (var i = 0; i < 11; i++) cfg.WriteInt(0);
+        cfg.WriteBool(false); cfg.WriteBool(true); cfg.WriteInt(7);
+        cfg.WriteByte(QuantumProtocol.RuntimeConfig);
+        cfg.WriteBool(false); cfg.WriteByteArray(new byte[] { 1, 2 });
+        host.Feed("r", 1, QuantumProtocol.ProtocolEvent, cfg.ToArray());
+
+        var start = Assert.Single(_sent);
+        var s = new QuantumBitReader(start.Payload);
+        Assert.Equal(QuantumProtocol.SimulationStart, s.ReadByte());
+        Assert.False(s.ReadBool());
+        Assert.Equal(1.0, s.ReadDouble(), 6); // 30 / 30fps
+
+        _sent.Clear();
+        host.Feed("r", 1, QuantumProtocol.InputEvent, Input(0, 30, new byte[7]));
+        now += 0.1; // 3 ticks -> 30, 31, 32
+        host.Tick();
+        var ev102 = Assert.Single(_sent.Where(x => x.Code == QuantumProtocol.InputEvent));
+        var p = new QuantumBitReader(ev102.Payload);
+        p.ReadBits(32); Assert.InRange(p.ReadDouble(), 1.09, 1.11); p.ReadDouble();
+        Assert.Equal(4, p.ReadByte()); Assert.True(p.ReadBool()); Assert.Equal(7UL, p.ReadBits(10));
+        p.AlignToByte();
+        Assert.Equal(30, p.ReadInt());
+
+        // Ask for tick 30 via InputMissing (int32 length, no presence bit).
+        _sent.Clear();
+        var miss = new QuantumBitWriter();
+        miss.WriteByte(QuantumProtocol.InputMissing);
+        miss.WriteInt(4);  // PlayerCount
+        miss.WriteInt(1);  // TickMissing.Length (32-bit int)
+        miss.WriteInt(30); // Tick
+        miss.WriteBits(0xFu, 4); // Missing mask
+        host.Feed("r", 1, QuantumProtocol.ProtocolEventUnreliable, miss.ToArray());
+
+        var resend = Assert.Single(_sent.Where(x => x.Code == QuantumProtocol.InputEvent));
+        var rp = new QuantumBitReader(resend.Payload);
+        rp.ReadBits(32); rp.ReadDouble(); rp.ReadDouble();
+        rp.ReadByte(); rp.ReadBool(); rp.ReadBits(10); rp.AlignToByte();
+        Assert.Equal(30, rp.ReadInt());
     }
 }

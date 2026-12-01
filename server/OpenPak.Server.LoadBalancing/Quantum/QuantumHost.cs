@@ -99,11 +99,14 @@ public sealed class QuantumRoom
     private double _startedAt;
     private double _startTime;
     private int _initialTick;
+    private int _rollbackWindow;
     private int _confirmedTick;         // last tick broadcast
     private int _playerCount;
     private int _updateFps = 60;
     private bool _fixedSizeEnabled;
     private int _fixedSize;
+
+    private int StartTick => _initialTick > 0 ? _initialTick : Math.Max(1, _rollbackWindow);
 
     internal QuantumRoom(QuantumHost host, string room) { _host = host; _room = room; }
 
@@ -180,17 +183,14 @@ public sealed class QuantumRoom
                 case QuantumProtocol.TickChecksum: r.ReadInt(); r.ReadULong(); break;
                 case QuantumProtocol.InputMissing:
                 {
-                    r.ReadInt();
-                    var wanted = new List<int>();
-                    // TickMissing[]: presence bit, u16 count, {int tick, ulong mask (PlayerCount bits)}.
-                    if (r.ReadBool())
+                    var players = r.ReadInt();
+                    var count = r.ReadInt(); // BitStream.SerializeArrayLength writes a 32-bit length
+                    var maskBits = Math.Min(64, Math.Max(1, players > 0 ? players : _playerCount));
+                    var wanted = new List<int>(Math.Clamp(count, 0, 256));
+                    for (var i = 0; i < count && r.CanRead(32 + maskBits); i++)
                     {
-                        var n = (int)r.ReadBits(16);
-                        for (var i = 0; i < n; i++)
-                        {
-                            wanted.Add(r.ReadInt());
-                            r.ReadBits(Math.Min(64, Math.Max(1, _playerCount)));
-                        }
+                        wanted.Add(r.ReadInt());
+                        r.ReadBits(maskBits);
                     }
                     ResendMissing(actor, wanted);
                     break;
@@ -256,13 +256,16 @@ public sealed class QuantumRoom
         for (var i = 0; i < 5; i++) r.ReadBool();
         r.ReadInt(); r.ReadInt(); r.ReadInt();  // InputDelayMin/Max/PingStart
         var fps = r.ReadInt();
-        for (var i = 0; i < 13; i++) r.ReadInt();
+        r.ReadInt();                        // ChecksumInterval
+        var rollback = r.ReadInt();         // RollbackWindow
+        for (var i = 0; i < 11; i++) r.ReadInt();
         r.ReadBool();                       // ChecksumCrossPlatformDeterminism
         _fixedSizeEnabled = r.ReadBool();
         _fixedSize = r.ReadInt();
         if (players > 0) _playerCount = players;
         if (fps is > 0 and <= 240) _updateFps = fps;
-        Log.Info("Quantum", $"{Redact.Room(_room)} session config: players={_playerCount} fps={_updateFps} fixedInput={(_fixedSizeEnabled ? _fixedSize : 0)}");
+        if (rollback > 0) _rollbackWindow = rollback;
+        Log.Info("Quantum", $"{Redact.Room(_room)} session config: players={_playerCount} fps={_updateFps} rollback={_rollbackWindow} fixedInput={(_fixedSizeEnabled ? _fixedSize : 0)}");
     }
 
     private void HandleStartRequest(int actor)
@@ -283,8 +286,8 @@ public sealed class QuantumRoom
             _clockRunning = false;
             _startedAt = _host.Now;
             _startTime = _startedAt;
-            _confirmedTick = _initialTick;
-            Log.Info("Quantum", $"{Redact.Room(_room)} simulation started by actor {actor} at tick {_initialTick}");
+            _confirmedTick = StartTick - 1;
+            Log.Info("Quantum", $"{Redact.Room(_room)} simulation started by actor {actor} at tick {StartTick}");
         }
         if (!_startedActors.Add(actor)) return;
         var w = new QuantumBitWriter();
@@ -297,7 +300,7 @@ public sealed class QuantumRoom
     }
 
     private double SimTime(double now) =>
-        (_initialTick / (double)_updateFps) + (_clockRunning ? Math.Max(0.0, now - _startTime) : 0.0);
+        (_initialTick > 0 ? _initialTick : _rollbackWindow) / (double)_updateFps + (_clockRunning ? Math.Max(0.0, now - _startTime) : 0.0);
 
     private void EnsureClockRunning()
     {
@@ -359,7 +362,7 @@ public sealed class QuantumRoom
             _startTime = now;
             Log.Info("Quantum", $"{Redact.Room(_room)} tick clock started (fallback)");
         }
-        var serverTick = _initialTick + (int)((now - _startTime) * _updateFps);
+        var serverTick = (StartTick - 1) + (int)((now - _startTime) * _updateFps);
         var blocks = new List<(int Tick, byte[] Block)>();
         while (_confirmedTick < serverTick)
         {
