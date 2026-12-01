@@ -3,6 +3,10 @@
 Generated from git history on 2026-09-15. `git log` stays the source
 of truth; this file is the readable summary.
 
+## v0.20.3 — 2026-12-01
+
+- Fix Quantum 2.1+/2.2 `Protocol.Joined` wire encoding (`openpak/prds#12`): `Photon.Deterministic.Protocol.Joined.Serialize` writes `Status` (int32) ONLY for protocol `>= 2.1.0.0` (and `Confirmed` bool ONLY for `< 2.1.0.0`), not both. Writing the extra `Confirmed` bit shifted the entire `Joined` + `SessionConfig`/`RuntimeConfig` request bitstream by 1 bit and stalled Stumble Guys right after `Quantum Join v2.2.0.0`.
+
 ## v0.20.2 — 2026-12-01
 
 - Fix `nx-baas` internal key lookup (`openpak/prds#70`): `AccountRoomPublisher`, `RewardsWatcher.BaasResolver`, and `NodeDirectory` now check `NX_INTERNAL_KEY` first (falling back to `OPENPAK_INTERNAL_KEY`), matching `nx-baas` and the Go services. Fixes HTTP 401 on `/internal/photon-room` and `/internal/photon-identity` (which previously caused `RewardsWatcher` to silently resolve no players).
