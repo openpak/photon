@@ -70,7 +70,7 @@ public sealed class ListenersHostedService : BackgroundService
         // publishing rather than posting this shape at the wrong service.
         var accountPublisher = new AccountRoomPublisher(new HttpClient(),
                                                           Env("OPENPAK_BAAS_URL"),
-                                                          Env("OPENPAK_INTERNAL_KEY"),
+                                                          Env("NX_INTERNAL_KEY", "OPENPAK_INTERNAL_KEY"),
                                                           Env("OPENPAK_TITLE_ID"),
                                                           PhotonTitles.Parse(Env("OPENPAK_PHOTON_TITLES")));
         // Steam ticket validation completes asynchronously on a Steam callback thread; its auth response must
@@ -222,7 +222,7 @@ public sealed class ListenersHostedService : BackgroundService
             {
                 var min = PhotonRewards.SessionMin(Env("REWARDS_SESSION_MIN"));
                 var watcher = new RewardsWatcher(_registry, accountIdentities, rewardsMap, min,
-                    RewardsWatcher.BaasResolver(new HttpClient { Timeout = TimeSpan.FromSeconds(5) }, Env("OPENPAK_BAAS_URL")!, Env("OPENPAK_INTERNAL_KEY")),
+                    RewardsWatcher.BaasResolver(new HttpClient { Timeout = TimeSpan.FromSeconds(5) }, Env("OPENPAK_BAAS_URL")!, Env("NX_INTERNAL_KEY", "OPENPAK_INTERNAL_KEY")),
                     emitter.Enqueue, store: rewardsStore);
                 _erasure.Watcher = watcher;
                 _erasure.Emitter = emitter;

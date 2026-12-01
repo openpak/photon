@@ -145,7 +145,7 @@ the title being hosted rather than to the server:
 | Setting | Environment variable | Example |
 |---|---|---|
 | Switch adapter game API for room presence | `OPENPAK_BAAS_URL` | `http://127.0.0.1:20070` |
-| Internal key for that API | `OPENPAK_INTERNAL_KEY` | `<shared secret>` |
+| Internal key for that API | `NX_INTERNAL_KEY` (falls back to `OPENPAK_INTERNAL_KEY`) | `<shared secret>` |
 | Photon AppId → title id | `OPENPAK_PHOTON_TITLES` | `cffbe809-…=0100ED9024EB8000,a956fef2-…=0100C4C00E73E000` |
 | Title id for a room whose AppId is unmapped | `OPENPAK_TITLE_ID` | `0100ED9024EB8000` (Outbound) |
 | Photon AppId → rewards game slug | `OPENPAK_PHOTON_REWARDS` | `cffbe809-…=outbound,a956fef2-…=moving-out` |

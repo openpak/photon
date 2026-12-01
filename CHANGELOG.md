@@ -3,6 +3,11 @@
 Generated from git history on 2026-09-15. `git log` stays the source
 of truth; this file is the readable summary.
 
+## v0.20.2 — 2026-12-01
+
+- Fix `nx-baas` internal key lookup (`openpak/prds#70`): `AccountRoomPublisher`, `RewardsWatcher.BaasResolver`, and `NodeDirectory` now check `NX_INTERNAL_KEY` first (falling back to `OPENPAK_INTERNAL_KEY`), matching `nx-baas` and the Go services. Fixes HTTP 401 on `/internal/photon-room` and `/internal/photon-identity` (which previously caused `RewardsWatcher` to silently resolve no players).
+- Log a warning on HTTP 401 from `nx-baas` in `RewardsWatcher.BaasResolver` and `NodeDirectory`.
+
 ## v0.20.0 — 2026-11-05
 
 - Link at first use, against the account core: a console the Switch adapter knows must also hold an active `switch` link in the core (GetLinkBySubject), otherwise rc=-4 "Link your OpenPak account". Positive answers are cached five minutes (and dropped by account erasure), a refusal never; a core that cannot be asked lets the player in.

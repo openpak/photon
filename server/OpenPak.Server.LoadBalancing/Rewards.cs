@@ -516,7 +516,12 @@ public sealed class RewardsWatcher
             if (!string.IsNullOrEmpty(key)) req.Headers.Add("X-Internal-Key", key);
             req.Content = JsonContent.Create(new { identity });
             using var resp = await http.SendAsync(req).ConfigureAwait(false);
-            if (!resp.IsSuccessStatusCode) return null;
+            if (!resp.IsSuccessStatusCode)
+            {
+                if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+                    Log.Warn("Rewards", "nx-baas identity lookup refused: HTTP 401 (check NX_INTERNAL_KEY / OPENPAK_INTERNAL_KEY)");
+                return null;
+            }
             using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync().ConfigureAwait(false));
             return doc.RootElement.TryGetProperty("baas_user_id", out var b) ? b.GetString() : null;
         };
