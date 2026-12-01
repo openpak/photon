@@ -200,13 +200,19 @@ public sealed class QuantumRoom
         Log.Info("Quantum", $"{Redact.Room(_room)} actor {actor} Join v{version} slots=[{string.Join(",", slots)}] players={_playerCount}");
         var w = new QuantumBitWriter();
         w.WriteByte(QuantumProtocol.Joined);
-        w.WriteBool(true);                                   // Confirmed
-        w.WriteInt(QuantumProtocol.JoinConfirmed);           // Status
+        // Photon.Deterministic.Protocol.Joined.Serialize (PhotonDeterministic.dll):
+        // protocol >= V2_1_0_0 (enum >= 6, incl. 2.2.0.0) serializes Status (int32) ONLY — no Confirmed bool.
+        // Older protocols (< 2.1) serialize Confirmed (bool) ONLY.
+        if (IsLegacyJoinedProtocol(version)) w.WriteBool(true);
+        else w.WriteInt(QuantumProtocol.JoinConfirmed);
         w.WriteIntArray(slots);                              // PlayerSlots
         if (_sessionConfig is null) { w.WriteByte(QuantumProtocol.SessionConfig); w.WriteBool(true); w.WriteBool(true); }
         if (_runtimeConfig is null) { w.WriteByte(QuantumProtocol.RuntimeConfig); w.WriteBool(true); w.WriteByteArray(null); }
         _host.Send(_room, actor, QuantumProtocol.ProtocolEvent, w.ToArray(), true);
     }
+
+    private static bool IsLegacyJoinedProtocol(string? version) =>
+        version is not null && (version.StartsWith("1.", StringComparison.Ordinal) || version.StartsWith("2.0.", StringComparison.Ordinal));
 
     private void StoreSessionConfig(byte[] payload, int start, int bits)
     {

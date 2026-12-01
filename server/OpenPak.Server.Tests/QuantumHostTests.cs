@@ -63,7 +63,6 @@ public class QuantumHostTests
         Assert.Equal(1, actor); Assert.Equal(QuantumProtocol.ProtocolEvent, code); Assert.True(reliable);
         var r = new QuantumBitReader(payload);
         Assert.Equal(QuantumProtocol.Joined, r.ReadByte());
-        Assert.True(r.ReadBool());
         Assert.Equal(QuantumProtocol.JoinConfirmed, r.ReadInt());
         Assert.Equal(new[] { 0 }, r.ReadIntArray());
         Assert.Equal(QuantumProtocol.SessionConfig, r.ReadByte());
