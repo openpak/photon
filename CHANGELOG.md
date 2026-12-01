@@ -3,6 +3,12 @@
 Generated from git history on 2026-09-15. `git log` stays the source
 of truth; this file is the readable summary.
 
+## v0.20.7 — 2026-12-01
+
+- Fix Quantum 2.2 starting tick (`RollbackWindow`) and `InputMissing` parsing (`openpak/prds#12`):
+  - When `Join.InitialTick == 0`, Quantum 2.2 initializes `DeterministicSimulator` and `DeterministicTickInputDecoder` at `SessionConfig.RollbackWindow - 1` (e.g. `29` for Stumble Guys `RollbackWindow = 30`), expecting the first confirmed tick to be `RollbackWindow` (`30`) and `SimulationStart.ServerTime` to be `RollbackWindow / UpdateFPS` (`1.0 s`). `QuantumRoom` now parses `RollbackWindow` from `SessionConfig`, starts confirmed ticks at `StartTick = initialTick > 0 ? initialTick : max(1, rollbackWindow)`, and bases `SimTime` on `RollbackWindow / UpdateFPS`.
+  - Fix `Protocol.InputMissing` deserialization: `BitStream.SerializeArrayLength<TickMissing>` writes a 32-bit count directly (no presence bit, not u16). Previously `QuantumRoom` misparsed every `InputMissing` packet, dropped trailing bits as `protocol message 0`, and never resent the requested ticks.
+
 ## v0.20.6 — 2026-12-01
 
 - Fix Quantum `ServerTime` epoch (`openpak/prds#12`): `SimulationStart` (5) and `DeterministicTickInputEncodeHeader` (`Ev(102)`) now send simulation-relative seconds (`initialTick / fps + (now - startTime)`, starting at `0.0`) instead of `QuantumHost` process uptime. Sending process uptime caused `DeterministicSession.OnProtocolSimulationStart` to initialize `simulator._accumulatedTime` thousands of ticks ahead of tick 0, tripping `UpdateSimulationInner`'s `RollbackWindow` catch-up guard so the client never sent local `Ev(102)` inputs and stalled on the loading screen until timeout.
