@@ -19,10 +19,11 @@ public sealed class QuantumHost
     private readonly Dictionary<string, QuantumRoom> _rooms = new();
     private readonly object _gate = new();
     private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private readonly Func<double>? _now;
 
-    public QuantumHost(Action<string, int, byte, byte[], bool> send) => _send = send;
+    public QuantumHost(Action<string, int, byte, byte[], bool> send, Func<double>? now = null) { _send = send; _now = now; }
 
-    public double Now => _clock.Elapsed.TotalSeconds;
+    public double Now => _now is not null ? _now() : _clock.Elapsed.TotalSeconds;
 
     /// <summary>Ticks a confirmed tick may wait for a late player's input before the server fills it in.</summary>
     public int HardTolerance { get; set; } = 8;
@@ -289,11 +290,14 @@ public sealed class QuantumRoom
         var w = new QuantumBitWriter();
         w.WriteByte(QuantumProtocol.SimulationStart);
         w.WriteBool(false);                     // Reconnect
-        w.WriteDouble(_host.Now);               // ServerTime
+        w.WriteDouble(SimTime(_host.Now));      // ServerTime (simulation-relative seconds)
         w.WriteByteArray(_runtimeConfig);
         w.WriteBitsFrom(new QuantumBitReader(_sessionConfig), 0, _sessionConfigBits);
         _host.Send(_room, actor, QuantumProtocol.ProtocolEvent, w.ToArray(), true);
     }
+
+    private double SimTime(double now) =>
+        (_initialTick / (double)_updateFps) + (_clockRunning ? Math.Max(0.0, now - _startTime) : 0.0);
 
     private void EnsureClockRunning()
     {
@@ -404,7 +408,7 @@ public sealed class QuantumRoom
         var w = new QuantumBitWriter();
         // DeterministicTickInputEncodeHeader.
         w.WriteBits(100, 32);                       // MaxPing
-        w.WriteDouble(_host.Now);                   // ServerTime
+        w.WriteDouble(SimTime(_host.Now));          // ServerTime (simulation-relative seconds)
         w.WriteDouble(1.0);                         // ServerTimeScale
         w.WriteByte((byte)_playerCount);
         w.WriteBool(_fixedSizeEnabled);

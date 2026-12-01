@@ -3,6 +3,10 @@
 Generated from git history on 2026-09-15. `git log` stays the source
 of truth; this file is the readable summary.
 
+## v0.20.6 — 2026-12-01
+
+- Fix Quantum `ServerTime` epoch (`openpak/prds#12`): `SimulationStart` (5) and `DeterministicTickInputEncodeHeader` (`Ev(102)`) now send simulation-relative seconds (`initialTick / fps + (now - startTime)`, starting at `0.0`) instead of `QuantumHost` process uptime. Sending process uptime caused `DeterministicSession.OnProtocolSimulationStart` to initialize `simulator._accumulatedTime` thousands of ticks ahead of tick 0, tripping `UpdateSimulationInner`'s `RollbackWindow` catch-up guard so the client never sent local `Ev(102)` inputs and stalled on the loading screen until timeout.
+
 ## v0.20.5 — 2026-12-01
 
 - Fix Quantum 2.2 tick stream delivery and startup race (`openpak/prds#12`):
