@@ -102,7 +102,7 @@ builder.Services.AddSingleton(sp =>
     if (!string.IsNullOrWhiteSpace(c.Federation.RegionsUrl))
         Log.Warn("Federation", "Federation.RegionsUrl is retired and ignored; set Federation.RoutingUrl (the account core) instead.");
     var nodes = new NodeDirectory(new HttpClient { Timeout = TimeSpan.FromSeconds(10) }, c.Federation.IsNode ? null : url, key,
-                                  env("OPENPAK_BAAS_URL"), env("OPENPAK_INTERNAL_KEY"));
+                                  env("OPENPAK_BAAS_URL"), env("NX_INTERNAL_KEY", "OPENPAK_INTERNAL_KEY"));
     // Link at first use: the account core must hold an active link for the console's BAAS user.
     var coreKey = env("ACCOUNT_INTERNAL_KEY", "OPENPAK_INTERNAL_KEY");
     var coreAddr = env("ACCOUNT_GRPC_ADDR") ?? "openpak-account:20001";

@@ -179,6 +179,30 @@ public class RewardsTests
         await e3.DisposeAsync();
     }
 
+    sealed class BaasStub : HttpMessageHandler
+    {
+        public string? SeenKey;
+        public HttpStatusCode Status = HttpStatusCode.OK;
+        public string Body = "{\"baas_user_id\":\"00aa11bb22cc33dd\"}";
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage r, System.Threading.CancellationToken ct)
+        {
+            SeenKey = r.Headers.TryGetValues("X-Internal-Key", out var v) ? v.Single() : null;
+            return Task.FromResult(new HttpResponseMessage(Status) { Content = new StringContent(Body) });
+        }
+    }
+
+    [Fact]
+    public async Task BaasResolver_sends_internal_key_and_returns_null_on_401()
+    {
+        var stub = new BaasStub();
+        var resolve = RewardsWatcher.BaasResolver(new HttpClient(stub), "http://nx-baas:20070/", "nx-secret");
+        Assert.Equal("00aa11bb22cc33dd", await resolve("bsdid:x"));
+        Assert.Equal("nx-secret", stub.SeenKey);
+
+        stub.Status = HttpStatusCode.Unauthorized;
+        Assert.Null(await resolve("bsdid:x"));
+    }
+
     sealed class NullHandler : IOperationHandler
     {
         public void OnConnect(PeerConnection peer) { }

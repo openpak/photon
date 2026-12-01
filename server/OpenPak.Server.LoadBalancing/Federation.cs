@@ -178,7 +178,12 @@ public sealed class NodeDirectory
             if (!string.IsNullOrEmpty(_internalKey)) req.Headers.Add("X-Internal-Key", _internalKey);
             req.Content = JsonContent.Create(new { identity });
             using var resp = await _http.SendAsync(req).ConfigureAwait(false);
-            if (!resp.IsSuccessStatusCode) return;
+            if (!resp.IsSuccessStatusCode)
+            {
+                if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+                    Log.Warn("Federation", "nx-baas country lookup refused: HTTP 401 (check NX_INTERNAL_KEY / OPENPAK_INTERNAL_KEY)");
+                return;
+            }
             using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync().ConfigureAwait(false));
             if (doc.RootElement.TryGetProperty("country", out var c) && c.GetString() is { Length: 2 } country)
                 _countryByUser[userId] = country.ToUpperInvariant();
@@ -263,6 +268,8 @@ public sealed class NodeDirectory
             if (!string.IsNullOrEmpty(_internalKey)) req.Headers.Add("X-Internal-Key", _internalKey);
             req.Content = JsonContent.Create(new { identity });
             using var resp = await _http.SendAsync(req).ConfigureAwait(false);
+            if (resp.StatusCode == System.Net.HttpStatusCode.Unauthorized)
+                Log.Warn("Federation", "nx-baas identity lookup refused: HTTP 401 (check NX_INTERNAL_KEY / OPENPAK_INTERNAL_KEY)");
             return resp.StatusCode switch
             {
                 System.Net.HttpStatusCode.OK => await CheckCoreAsync(resp).ConfigureAwait(false),
