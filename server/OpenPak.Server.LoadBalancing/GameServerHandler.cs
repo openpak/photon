@@ -85,6 +85,10 @@ public sealed class GameServerHandler : IOperationHandler, IInitTokenHandler
     private const byte PLeaveMasterClientId = PhotonCodes.Param.MasterClientId;
     private const byte PFusionTopology = 213;  // JoinGame: "Shared" or "ClientServer", Fusion's own key
     private const byte RoomMasterClientId = PhotonCodes.RoomProperty.MasterClientId;
+    private const short ErrorOperationDenied = -3; // Photon ErrorCode.OperationNotAllowedInCurrentState
+
+    private static bool IsReservedRoomPropertyKey(object? key)
+        => key is byte b && b >= PhotonCodes.RoomProperty.EmptyRoomTtl;
 
     private readonly TokenKeys _keys;
     private readonly RoomRegistry _registry;
@@ -701,8 +705,29 @@ public sealed class GameServerHandler : IOperationHandler, IInitTokenHandler
         var room = roomKey is not null ? _registry.Find(roomKey) : null;
         if (room is not null && req.Parameters.TryGetValue(PProperties, out var p) && p is IDictionary props)
         {
-            // Player properties carry an explicit ActorNr; absent means the shared game properties.
-            int? actorNr = req.Parameters.TryGetValue(PActorNr, out var a) && a is int ai ? ai : null;
+            // Player properties carry an explicit positive ActorNr; absent or 0 means the shared game properties.
+            int? actorNr = req.Parameters.TryGetValue(PActorNr, out var a) && a is int ai && ai != 0 ? ai : null;
+            if (actorNr is int targetActor && senderActor != targetActor)
+            {
+                Log.Warn("GameServer", $"SetProperties denied: actor {senderActor?.ToString() ?? "<none>"} attempted to modify actor {targetActor} in {Redact.Room(roomKey)}");
+                return new OperationResponse(OpSetProperties, ErrorOperationDenied, "Cannot modify another actor's properties", new());
+            }
+
+            if (actorNr is null)
+            {
+                foreach (DictionaryEntry e in props)
+                {
+                    if (!IsReservedRoomPropertyKey(e.Key)) continue;
+                    var master = room.MasterClientId;
+                    if (senderActor is null || master is null || senderActor != master)
+                    {
+                        Log.Warn("GameServer", $"SetProperties denied: non-master actor {senderActor?.ToString() ?? "<none>"} attempted to modify reserved room property {e.Key} in {Redact.Room(roomKey)}");
+                        return new OperationResponse(OpSetProperties, ErrorOperationDenied, "Only the master client may modify reserved room properties", new());
+                    }
+                    break;
+                }
+            }
+
             room.SetProperties(actorNr, props);
             if (actorNr is int stumbleActor && roomKey is not null) _stumble?.PlayerProperties(roomKey, stumbleActor, props);
 

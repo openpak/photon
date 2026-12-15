@@ -83,6 +83,25 @@ public sealed class Room
         }
     }
 
+    /// <summary>The room's current MasterClient actor number (explicit MasterClientId property if
+    /// still in the room, otherwise the lowest active actor number), or null if the room is empty.</summary>
+    public int? MasterClientId
+    {
+        get
+        {
+            int[] actors;
+            lock (ActorNumbers) actors = ActorNumbers.ToArray();
+            if (actors.Length == 0) return null;
+            lock (_propsLock)
+            {
+                if (_gameProps.TryGetValue(PhotonCodes.RoomProperty.MasterClientId, out var v)
+                    && v is int id && Array.IndexOf(actors, id) >= 0)
+                    return id;
+            }
+            return actors.Min();
+        }
+    }
+
     /// <summary>Snapshot of the game (shared) properties.</summary>
     public IReadOnlyDictionary<object, object> GameProperties
     {

@@ -95,4 +95,70 @@ public class SetPropertiesTests
         using (db)
             Assert.Equal(0, h.SetProperties(null, senderActor: 1, SetProps(new() { { "Team", 1 } }, actorNr: 1)).ReturnCode);
     }
+
+    [Fact]
+    public void SetProperties_rejects_spoofing_another_actors_properties()
+    {
+        var h = Handler(out var db, out var registry);
+        using (db)
+        {
+            // Actor 2 joins the existing room (actor 1 is already inside).
+            h.EnterRoom(new OperationRequest(226, new() { { 255, "co-op" } }), null);
+            h.SetProperties("co-op", senderActor: 1, SetProps(new() { { "Team", 1 } }, actorNr: 1));
+
+            // Actor 2 tries to overwrite actor 1's properties -> denied (-3), actor 1 unchanged.
+            var denied = h.SetProperties("co-op", senderActor: 2, SetProps(new() { { "Team", 99 } }, actorNr: 1));
+            Assert.Equal(-3, denied.ReturnCode);
+            Assert.NotNull(denied.DebugMessage);
+            Assert.Equal(1, registry.Find("co-op")!.ActorProperties(1)["Team"]);
+
+            // Actor 2 updating its own properties succeeds.
+            var ok = h.SetProperties("co-op", senderActor: 2, SetProps(new() { { "Team", 2 } }, actorNr: 2));
+            Assert.Equal(0, ok.ReturnCode);
+            Assert.Equal(2, registry.Find("co-op")!.ActorProperties(2)["Team"]);
+        }
+    }
+
+    [Fact]
+    public void SetProperties_rejects_non_master_mutating_reserved_room_properties()
+    {
+        var h = Handler(out var db, out var registry);
+        using (db)
+        {
+            // Actor 2 joins; actor 1 is MasterClient.
+            h.EnterRoom(new OperationRequest(226, new() { { 255, "co-op" } }), null);
+
+            foreach (var reservedKey in new[]
+            {
+                PhotonCodes.RoomProperty.MasterClientId,
+                PhotonCodes.RoomProperty.MaxPlayers,
+                PhotonCodes.RoomProperty.IsOpen,
+                PhotonCodes.RoomProperty.IsVisible,
+                PhotonCodes.RoomProperty.PropsListedInLobby,
+                PhotonCodes.RoomProperty.PlayerTtl,
+                PhotonCodes.RoomProperty.EmptyRoomTtl,
+            })
+            {
+                var denied = h.SetProperties("co-op", senderActor: 2, SetProps(new() { { reservedKey, 2 } }, actorNr: null));
+                Assert.Equal(-3, denied.ReturnCode);
+                Assert.False(registry.Find("co-op")!.GameProperties.ContainsKey(reservedKey));
+            }
+
+            // Non-master can still update regular string game properties.
+            var customOk = h.SetProperties("co-op", senderActor: 2, SetProps(new() { { "Round", 5 } }, actorNr: null));
+            Assert.Equal(0, customOk.ReturnCode);
+            Assert.Equal(5, registry.Find("co-op")!.GameProperties["Round"]);
+
+            // Master client (actor 1) can mutate reserved room properties.
+            var masterOk = h.SetProperties("co-op", senderActor: 1, SetProps(new()
+            {
+                { PhotonCodes.RoomProperty.IsOpen, false },
+                { PhotonCodes.RoomProperty.MaxPlayers, (byte)4 },
+            }, actorNr: null));
+            Assert.Equal(0, masterOk.ReturnCode);
+            var gp = registry.Find("co-op")!.GameProperties;
+            Assert.Equal(false, gp[PhotonCodes.RoomProperty.IsOpen]);
+            Assert.Equal((byte)4, gp[PhotonCodes.RoomProperty.MaxPlayers]);
+        }
+    }
 }

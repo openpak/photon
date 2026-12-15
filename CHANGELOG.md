@@ -3,6 +3,11 @@
 Generated from git history on 2026-09-15. `git log` stays the source
 of truth; this file is the readable summary.
 
+## v0.20.9 — 2026-12-15
+
+- Enforce actor identity (`actorNr == senderActor`) in `OpSetProperties` so a peer cannot overwrite another actor's properties (returns `-3` operation denied).
+- Restrict mutations to reserved Photon room properties (well-known byte keys `>= 245` such as `MasterClientId`, `MaxPlayers`, `IsOpen`, `IsVisible`, `PropsListedInLobby`, `PlayerTtl`, and `EmptyRoomTtl`) to the room's MasterClient while preserving custom game property updates for all members.
+
 ## v0.20.7 — 2026-12-01
 
 - Fix Quantum 2.2 starting tick (`RollbackWindow`) and `InputMissing` parsing (`openpak/prds#12`):

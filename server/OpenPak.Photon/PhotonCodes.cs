@@ -85,7 +85,12 @@ public static class PhotonCodes
         public const byte IsVisible = 254;
         public const byte IsOpen = 253;
         public const byte PlayerCount = 252;
+        public const byte PropsListedInLobby = 250;
+        public const byte CleanupCacheOnLeave = 249;
         public const byte MasterClientId = 248;
+        public const byte ExpectedUsers = 247;
+        public const byte PlayerTtl = 246;
+        public const byte EmptyRoomTtl = 245;
     }
 
     /// <summary>PUN custom-type codes — the 1-byte tag after GpBinary's <c>Custom</c> marker.</summary>
