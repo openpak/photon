@@ -40,7 +40,7 @@ OpenPak's Photon Server.
 Structured, zero-PII `[ANOMALY]` lines are written to stderr for main log aggregation (`openpak-logd`):
 
 - `photon_bridge_reset` (`warn`/`error`, `dev`) — health endpoint listener bind failure or bridge socket I/O reset.
-- `photon_presence_bad_request` (`warn`, `dev`) — `nx-baas` `/internal/photon-room` returned HTTP 400.
+- `photon_presence_bad_request` (`warn`, `dev`) — `nx-baas` `/internal/photon-room` returned HTTP 400 for a joinable 4–8 character room code (non-code matchmaking GUID rooms are skipped before publishing).
 
 ## Run
 

@@ -34,6 +34,21 @@ public sealed class AccountRoomPublisher
         _titlesByAppId = titlesByAppId ?? new Dictionary<string, string>();
     }
 
+    /// <summary>
+    /// True when <paramref name="room"/> matches the 4–8 uppercase alphanumeric friend room code
+    /// shape accepted by <c>nx-baas /internal/photon-room</c>. Matchmaking titles that use 36-char
+    /// GUID room names cannot be joined by friend code and are skipped rather than causing HTTP 400s.
+    /// </summary>
+    public static bool IsJoinableRoomCode(string? room)
+    {
+        if (string.IsNullOrEmpty(room) || room.Length < 4 || room.Length > 8) return false;
+        foreach (var c in room)
+        {
+            if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))) return false;
+        }
+        return true;
+    }
+
     /// <param name="identity">What the client's id_token yielded: "nex:&lt;token&gt;" or
     /// "bsdid:&lt;bs:did&gt;" (see <see cref="AccountIdentityRegistry.ExtractToken"/>). Passed
     /// through verbatim — only the adapter can verify it.</param>
@@ -42,6 +57,11 @@ public sealed class AccountRoomPublisher
     public async Task PublishAsync(string identity, string room, string? appId = null)
     {
         if (string.IsNullOrEmpty(_baseUrl)) return;
+        if (!IsJoinableRoomCode(room))
+        {
+            Log.Debug("Account", $"Skipping room presence publish for non-code room {Redact.Room(room)}");
+            return;
+        }
         var titleId = appId is not null && _titlesByAppId.TryGetValue(appId, out var mapped) ? mapped : _titleId;
         if (string.IsNullOrEmpty(titleId))
         {

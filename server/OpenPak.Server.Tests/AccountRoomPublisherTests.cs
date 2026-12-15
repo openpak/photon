@@ -72,6 +72,22 @@ public class AccountRoomPublisherTests
         Assert.Equal(expected, body.GetProperty("app_id").GetString());
     }
 
+    [Theory]
+    [InlineData("550e8400-e29b-41d4-a716-446655440000")] // 36-char matchmaking GUID
+    [InlineData("")]
+    [InlineData("ABC")]       // too short
+    [InlineData("ABCDEFGHI")] // too long
+    [InlineData("q35v9e")]    // lowercase
+    public async Task Skips_non_code_rooms_without_calling_adapter(string room)
+    {
+        var capture = new Capture { Status = HttpStatusCode.BadRequest };
+        var publisher = new AccountRoomPublisher(new HttpClient(capture), "http://nx-baas:20070", "key", "0100ED9024EB8000");
+
+        await publisher.PublishAsync("bsdid:x", room);
+
+        Assert.Null(capture.Request);
+    }
+
     [Fact]
     public async Task Emits_structured_anomaly_on_http_400_without_leaking_room_or_identity()
     {
@@ -84,7 +100,7 @@ public class AccountRoomPublisherTests
         Log.Level = LogLevel.Warn;
         try
         {
-            await publisher.PublishAsync("bsdid:SECRETIDENTITY123", "SECRETROOM9999");
+            await publisher.PublishAsync("bsdid:SECRETIDENTITY123", "SR998877");
         }
         finally
         {
@@ -94,6 +110,6 @@ public class AccountRoomPublisherTests
         var output = sw.ToString();
         Assert.Contains("[ANOMALY] code=photon_presence_bad_request sev=warn audience=dev", output);
         Assert.DoesNotContain("SECRETIDENTITY123", output);
-        Assert.DoesNotContain("SECRETROOM9999", output);
+        Assert.DoesNotContain("SR998877", output);
     }
 }

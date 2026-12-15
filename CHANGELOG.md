@@ -3,6 +3,10 @@
 Generated from git history on 2026-09-15. `git log` stays the source
 of truth; this file is the readable summary.
 
+## v0.20.11 — 2026-12-15
+
+- Skip `nx-baas /internal/photon-room` presence publishing in `AccountRoomPublisher` when a Photon room name is not a 4–8 uppercase alphanumeric friend room code (such as 36-character matchmaking GUIDs), eliminating false-positive HTTP 400 warnings while preserving `photon_presence_bad_request` anomaly reporting for genuine bad requests (prds#366).
+
 ## v0.20.10 — 2026-12-15
 
 - Set `KeepAlive = false` and flush the response stream in `HealthHostedService` so TCP health probes receive `Connection: close` and a clean TCP FIN instead of `connection reset by peer`.
