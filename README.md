@@ -33,7 +33,14 @@ OpenPak's Photon Server.
 | NameServer | Region and master lookup | UDP 5058 |
 | MasterServer | Lobby, matchmaking, room creation | UDP 5055 |
 | GameServer | Rooms, Fusion Shared and Quantum 2 sessions | UDP 5056 |
-| Health | `/health`, `/players` | TCP 8080 |
+| Health | `/health`, `/players` | TCP 8080 (`Connection: close`) |
+
+## Operational anomalies
+
+Structured, zero-PII `[ANOMALY]` lines are written to stderr for main log aggregation (`openpak-logd`):
+
+- `photon_bridge_reset` (`warn`/`error`, `dev`) — health endpoint listener bind failure or bridge socket I/O reset.
+- `photon_presence_bad_request` (`warn`, `dev`) — `nx-baas` `/internal/photon-room` returned HTTP 400.
 
 ## Run
 

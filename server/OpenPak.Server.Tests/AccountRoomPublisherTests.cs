@@ -1,21 +1,26 @@
+using System;
+using System.IO;
 using System.Net;
 using System.Text.Json;
+using OpenPak.Server.Core;
 using OpenPak.Server.LoadBalancing;
 using Xunit;
 
 namespace OpenPak.Server.Tests;
 
+[Collection("Log")]
 public class AccountRoomPublisherTests
 {
     sealed class Capture : HttpMessageHandler
     {
+        public HttpStatusCode Status = HttpStatusCode.OK;
         public HttpRequestMessage? Request;
         public string Body = "";
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
             Request = request;
             Body = await request.Content!.ReadAsStringAsync(ct);
-            return new HttpResponseMessage(HttpStatusCode.OK);
+            return new HttpResponseMessage(Status);
         }
     }
 
@@ -65,5 +70,30 @@ public class AccountRoomPublisherTests
 
         var body = JsonDocument.Parse(capture.Body).RootElement;
         Assert.Equal(expected, body.GetProperty("app_id").GetString());
+    }
+
+    [Fact]
+    public async Task Emits_structured_anomaly_on_http_400_without_leaking_room_or_identity()
+    {
+        var capture = new Capture { Status = HttpStatusCode.BadRequest };
+        var publisher = new AccountRoomPublisher(new HttpClient(capture), "http://nx-baas:20070", "key", "0100ED9024EB8000");
+        var prevErr = Console.Error;
+        var prevLevel = Log.Level;
+        using var sw = new StringWriter();
+        Console.SetError(sw);
+        Log.Level = LogLevel.Warn;
+        try
+        {
+            await publisher.PublishAsync("bsdid:SECRETIDENTITY123", "SECRETROOM9999");
+        }
+        finally
+        {
+            Console.SetError(prevErr);
+            Log.Level = prevLevel;
+        }
+        var output = sw.ToString();
+        Assert.Contains("[ANOMALY] code=photon_presence_bad_request sev=warn audience=dev", output);
+        Assert.DoesNotContain("SECRETIDENTITY123", output);
+        Assert.DoesNotContain("SECRETROOM9999", output);
     }
 }

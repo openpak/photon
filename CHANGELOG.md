@@ -3,6 +3,11 @@
 Generated from git history on 2026-09-15. `git log` stays the source
 of truth; this file is the readable summary.
 
+## v0.20.10 — 2026-12-15
+
+- Set `KeepAlive = false` and flush the response stream in `HealthHostedService` so TCP health probes receive `Connection: close` and a clean TCP FIN instead of `connection reset by peer`.
+- Emit structured zero-PII `[ANOMALY]` markers to stdout/stderr for health bridge listener/connection failures (`photon_bridge_reset`) and HTTP 400 room presence rejections from `nx-baas` (`photon_presence_bad_request`).
+
 ## v0.20.9 — 2026-12-15
 
 - Enforce actor identity (`actorNr == senderActor`) in `OpSetProperties` so a peer cannot overwrite another actor's properties (returns `-3` operation denied).

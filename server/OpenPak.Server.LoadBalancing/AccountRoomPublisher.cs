@@ -56,7 +56,11 @@ public sealed class AccountRoomPublisher
             request.Content = JsonContent.Create(new { identity, room, app_id = titleId });
             using var response = await _http.SendAsync(request).ConfigureAwait(false);
             if (!response.IsSuccessStatusCode)
+            {
                 Log.Warn("Account", $"Room presence publish failed: HTTP {(int)response.StatusCode}");
+                if (response.StatusCode == System.Net.HttpStatusCode.BadRequest)
+                    Log.Warn("Account", "[ANOMALY] code=photon_presence_bad_request sev=warn audience=dev");
+            }
             else
                 Log.Info("Account", $"Published {titleId} room {Redact.Room(room)}");
         }

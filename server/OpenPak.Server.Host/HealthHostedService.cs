@@ -67,6 +67,7 @@ public sealed class HealthHostedService : BackgroundService
             // A server that cannot open its health port must still serve games:
             // this is diagnostics, not the product.
             Log.Error("HEALTH", $"cannot listen on {_port}: {Redact.Scrub(e.Message)}");
+            Log.Error("HEALTH", "[ANOMALY] code=photon_bridge_reset sev=error audience=dev");
             return;
         }
         Log.Info("HEALTH", $"listening on {_port} (/health, /players)");
@@ -92,6 +93,11 @@ public sealed class HealthHostedService : BackgroundService
             {
                 Respond(ctx);
             }
+            catch (Exception e) when (e is HttpListenerException or IOException)
+            {
+                Log.Warn("HEALTH", $"request failed: {Redact.Scrub(e.Message)}");
+                Log.Warn("HEALTH", "[ANOMALY] code=photon_bridge_reset sev=warn audience=dev");
+            }
             catch (Exception e)
             {
                 Log.Warn("HEALTH", $"request failed: {Redact.Scrub(e.Message)}");
@@ -112,10 +118,12 @@ public sealed class HealthHostedService : BackgroundService
         else
             json = Payload(path, _rooms, out status);
         var body = Encoding.UTF8.GetBytes(json);
+        ctx.Response.KeepAlive = false;
         ctx.Response.StatusCode = status;
         ctx.Response.ContentType = "application/json";
         ctx.Response.ContentLength64 = body.Length;
         ctx.Response.OutputStream.Write(body, 0, body.Length);
+        ctx.Response.OutputStream.Flush();
         ctx.Response.Close();
         LogRequest(ctx.Request.HttpMethod, path, status, started);
     }
