@@ -157,6 +157,9 @@ public sealed class GameServerHandler : IOperationHandler, IInitTokenHandler
             .On(OpRaiseEvent, HandleRaiseEvent, SessionStatus.InRoom);
     }
 
+    /// <summary>True while any Stumble lobby needs ticking.</summary>
+    public bool HasActiveStumble => _stumble is { HasLobbies: true };
+
     /// <summary>Advance the Stumble lobbies (rounds, LOAD, START); on the game listener loop.</summary>
     public void TickStumble() => _stumble?.Tick(_stumbleClock.Elapsed.TotalSeconds);
 

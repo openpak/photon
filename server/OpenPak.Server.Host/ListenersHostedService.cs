@@ -177,7 +177,12 @@ public sealed class ListenersHostedService : BackgroundService
         // loop that created it (UdpListener.Current, not a thread id — the loop hops pool threads), so
         // wiring both game and gameAlt is safe.
         game.OnTick = () => { fusion.Tick(); quantum.Tick(); gameHandler.TickStumble(); };
-        if (gameAlt != null) gameAlt.OnTick = game.OnTick;
+        game.ShouldTick = () => fusion.HasRooms || quantum.HasRooms || gameHandler.HasActiveStumble;
+        if (gameAlt != null)
+        {
+            gameAlt.OnTick = game.OnTick;
+            gameAlt.ShouldTick = game.ShouldTick;
+        }
         if (masterAlt != null) masterAlt.OnMaintenance = master.OnMaintenance;
         if (gameAlt != null) gameAlt.OnMaintenance = game.OnMaintenance;
 

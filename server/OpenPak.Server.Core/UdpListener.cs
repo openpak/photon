@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
 using OpenPak.Photon;
@@ -36,8 +37,13 @@ public sealed class UdpListener
     /// <summary>Optional fast hook run on the listener thread every <see cref="TickInterval"/> (default
     /// 15 ms) — for work that must drive peers at simulation rate (the Fusion Shared-mode server ticks
     /// at 32 Hz+). Unlike <see cref="OnMaintenance"/> it bounds the receive wait, so it costs a wakeup
-    /// per interval even when idle; leave null when unused.</summary>
+    /// per interval when active; wire <see cref="ShouldTick"/> to skip fast wakeups while idle.</summary>
     public System.Action? OnTick { get; set; }
+    /// <summary>Optional gate for <see cref="OnTick"/>. When non-null and returning false, the loop
+    /// sleeps on <see cref="_maintenanceInterval"/> instead of <see cref="TickInterval"/>, waking
+    /// immediately on any inbound datagram so newly created rooms switch back to fast ticking without
+    /// delay.</summary>
+    public Func<bool>? ShouldTick { get; set; }
     public TimeSpan TickInterval { get; set; } = TimeSpan.FromMilliseconds(15);
 
     /// <summary>The listener whose loop is running the current code (receive path, OnMaintenance,
@@ -76,52 +82,100 @@ public sealed class UdpListener
         // ~6 M receive operations (2.8 GB) in 80 min. Because receive + maintenance share this one
         // thread, _peers needs no locking.
         _current.Value = this;   // flows to every continuation of this loop, whichever thread runs it
-        var lastMaintenance = DateTime.UtcNow;
+        var lastMaintenance = Stopwatch.GetTimestamp();
         var lastTick = lastMaintenance;
         Task<UdpReceiveResult>? recv = null;
         Task? timer = null;
-        while (!ct.IsCancellationRequested)
+        bool timerIsFast = false;
+        CancellationTokenSource? timerCts = null;
+        try
         {
-            try
+            while (!ct.IsCancellationRequested)
             {
-                recv ??= _socket.ReceiveAsync(ct).AsTask();
-                if (timer is null)
+                bool timerFired = false;
+                bool wantTick = OnTick is not null && (ShouldTick is null || ShouldTick());
+                if (wantTick && timer is not null && !timerIsFast)
                 {
-                    var wait = _maintenanceInterval;
-                    if (OnTick is not null)
-                    {
-                        var untilTick = TickInterval - (DateTime.UtcNow - lastTick);
-                        wait = untilTick < wait ? (untilTick > TimeSpan.Zero ? untilTick : TimeSpan.FromMilliseconds(1)) : wait;
-                    }
-                    timer = Task.Delay(wait, ct);
+                    timerCts?.Cancel();
+                    timerCts?.Dispose();
+                    timerCts = null;
+                    timer = null;
                 }
-                if (await Task.WhenAny(recv, timer) == recv)
+                try
                 {
-                    var r = recv;
-                    recv = null;   // re-armed next iteration, also after a faulted receive
-                    var result = await r;
-                    try { Process(result.Buffer, result.RemoteEndPoint); }
-                    catch (Exception ex)
+                    recv ??= _socket.ReceiveAsync(ct).AsTask();
+                    if (timer is null)
                     {
-                        // A single bad datagram must never take the listener down — but we now log the
-                        // full exception (was: one-line message) so a mid-session failure is visible.
-                        Log.Exception(_name, $"drop datagram from {Redact.Peer(result.RemoteEndPoint)} " +
-                                             $"({result.Buffer.Length}B: {Redact.Hex(result.Buffer, 64)})", ex);
+                        var wait = _maintenanceInterval;
+                        timerIsFast = false;
+                        if (wantTick)
+                        {
+                            var untilTick = TickInterval - Stopwatch.GetElapsedTime(lastTick);
+                            if (untilTick <= TimeSpan.Zero) untilTick = TickInterval;
+                            if (untilTick < wait)
+                            {
+                                wait = untilTick;
+                                timerIsFast = true;
+                            }
+                        }
+                        if (!timerIsFast && OnTick is not null && ShouldTick is not null)
+                        {
+                            timerCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                            timer = Task.Delay(wait, timerCts.Token);
+                        }
+                        else
+                        {
+                            timer = Task.Delay(wait, ct);
+                        }
+                    }
+                    if (await Task.WhenAny(recv, timer) == recv)
+                    {
+                        var r = recv;
+                        recv = null;   // re-armed next iteration, also after a faulted receive
+                        var result = await r;
+                        try { Process(result.Buffer, result.RemoteEndPoint); }
+                        catch (Exception ex)
+                        {
+                            // A single bad datagram must never take the listener down — but we now log the
+                            // full exception (was: one-line message) so a mid-session failure is visible.
+                            Log.Exception(_name, $"drop datagram from {Redact.Peer(result.RemoteEndPoint)} " +
+                                                 $"({result.Buffer.Length}B: {Redact.Hex(result.Buffer, 64)})", ex);
+                        }
+                    }
+                    else
+                    {
+                        timerFired = true;
+                        timer = null;   // timed out → fall through to tick / maintenance
+                        timerCts?.Dispose();
+                        timerCts = null;
                     }
                 }
-                else timer = null;   // timed out → fall through to tick / maintenance
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }   // real shutdown
-            catch (SocketException ex) { Log.Debug(_name, $"recv socket error (ignored): {ex.SocketErrorCode}"); }
+                catch (OperationCanceledException) when (ct.IsCancellationRequested) { break; }   // real shutdown
+                catch (SocketException ex) { Log.Debug(_name, $"recv socket error (ignored): {ex.SocketErrorCode}"); }
 
-            var now = DateTime.UtcNow;
-            if (OnTick is not null && now - lastTick >= TickInterval)
-            {
-                lastTick = now;
-                try { OnTick(); }
-                catch (Exception ex) { Log.Exception(_name, "OnTick hook threw", ex); }
+                var nowTs = Stopwatch.GetTimestamp();
+                wantTick = OnTick is not null && (ShouldTick is null || ShouldTick());
+                if (wantTick && ((timerFired && timerIsFast) || Stopwatch.GetElapsedTime(lastTick, nowTs) >= TickInterval))
+                {
+                    lastTick = nowTs;
+                    try { OnTick!(); }
+                    catch (Exception ex) { Log.Exception(_name, "OnTick hook threw", ex); }
+                }
+                else if (!wantTick)
+                {
+                    lastTick = nowTs;
+                }
+                if ((timerFired && !timerIsFast) || Stopwatch.GetElapsedTime(lastMaintenance, nowTs) >= _maintenanceInterval)
+                {
+                    RunMaintenance(DateTime.UtcNow);
+                    lastMaintenance = nowTs;
+                }
             }
-            if (now - lastMaintenance >= _maintenanceInterval) { RunMaintenance(now); lastMaintenance = now; }
+        }
+        finally
+        {
+            timerCts?.Cancel();
+            timerCts?.Dispose();
         }
         Log.Info(_name, "listener loop exited");
     }

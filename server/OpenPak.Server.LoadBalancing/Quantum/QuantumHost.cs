@@ -69,10 +69,16 @@ public sealed class QuantumHost
         }
     }
 
+    public bool HasRooms { get { lock (_gate) return _rooms.Count > 0; } }
+
     public void Tick()
     {
         QuantumRoom[] rooms;
-        lock (_gate) rooms = _rooms.Values.ToArray();
+        lock (_gate)
+        {
+            if (_rooms.Count == 0) return;
+            rooms = _rooms.Values.ToArray();
+        }
         foreach (var r in rooms) lock (r) r.Tick(Now);
     }
 

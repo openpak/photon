@@ -32,6 +32,9 @@ public interface IFusionSessionHost
     /// this event); false if there is no simulation for the room and the caller should fall back.</summary>
     bool FeedRelay(string room, int actor, byte[] payload);
 
+    /// <summary>True while at least one room simulation is live and needs <see cref="Tick"/>.</summary>
+    bool HasRooms => true;
+
     /// <summary>Advance every live room simulation by real elapsed time and flush each one's outbound
     /// relay packets through the send callback supplied at construction. Call once per listener tick.</summary>
     void Tick();

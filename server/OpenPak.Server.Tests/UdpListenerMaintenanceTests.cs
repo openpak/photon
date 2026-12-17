@@ -79,4 +79,31 @@ public class UdpListenerMaintenanceTests
 
         Assert.True(calls >= 1, $"expected the throwing hook to be invoked, got {calls} calls");
     }
+
+    [Fact]
+    public async Task ShouldTick_gates_OnTick_when_idle_and_resumes_on_datagram()
+    {
+        bool active = false;
+        int ticks = 0;
+        var listener = new UdpListener("test-gate", 0, new NullHandler()) { TickInterval = TimeSpan.FromMilliseconds(10) };
+        listener.ShouldTick = () => Volatile.Read(ref active);
+        listener.OnTick = () => Interlocked.Increment(ref ticks);
+
+        using var cts = new CancellationTokenSource();
+        var runTask = listener.RunAsync(cts.Token);
+
+        await Task.Delay(120);
+        Assert.Equal(0, Volatile.Read(ref ticks));
+
+        // Flip active and poke the listener socket so it wakes from the maintenance sleep immediately.
+        Volatile.Write(ref active, true);
+        using (var udp = new System.Net.Sockets.UdpClient())
+            await udp.SendAsync(new byte[] { 0 }, 1, "127.0.0.1", listener.LocalPort);
+
+        await Task.Delay(150);
+        cts.Cancel();
+        await runTask;
+
+        Assert.True(Volatile.Read(ref ticks) >= 5, $"expected fast ticks after wakeup, got {ticks}");
+    }
 }

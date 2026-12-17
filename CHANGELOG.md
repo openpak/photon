@@ -3,6 +3,10 @@
 Generated from git history on 2026-09-15. `git log` stays the source
 of truth; this file is the readable summary.
 
+## v0.20.12 — 2026-12-17
+
+- Gate `UdpListener`'s 15 ms `OnTick` timer via `ShouldTick` (`FusionSharedHost.HasRooms`, `QuantumHost.HasRooms`, `GameServerHandler.HasActiveStumble`) and switch loop timing to monotonic `Stopwatch` timestamps so idle game listeners sleep on the 1 s maintenance interval instead of spinning the .NET thread pool at ~20% CPU while waking immediately on any inbound datagram (prds#574).
+
 ## v0.20.11 — 2026-12-15
 
 - Skip `nx-baas /internal/photon-room` presence publishing in `AccountRoomPublisher` when a Photon room name is not a 4–8 uppercase alphanumeric friend room code (such as 36-character matchmaking GUIDs), eliminating false-positive HTTP 400 warnings while preserving `photon_presence_bad_request` anomaly reporting for genuine bad requests (prds#366).

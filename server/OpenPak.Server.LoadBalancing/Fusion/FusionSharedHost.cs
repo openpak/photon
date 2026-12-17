@@ -93,11 +93,17 @@ public sealed class FusionSharedHost : IFusionSessionHost
         }
     }
 
+    public bool HasRooms { get { lock (_gate) return _rooms.Count > 0; } }
+
     public void Tick()
     {
         var current = UdpListener.Current;
         List<Entry> mine;
-        lock (_gate) mine = _rooms.Values.Where(e => ReferenceEquals(e.Owner, current)).ToList();
+        lock (_gate)
+        {
+            if (_rooms.Count == 0) return;
+            mine = _rooms.Values.Where(e => ReferenceEquals(e.Owner, current)).ToList();
+        }
 
         foreach (var entry in mine)
         {

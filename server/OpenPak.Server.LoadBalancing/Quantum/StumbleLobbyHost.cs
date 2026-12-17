@@ -119,10 +119,16 @@ public sealed class StumbleLobbyHost
         }
     }
 
+    public bool HasLobbies { get { lock (_gate) return _lobbies.Count > 0; } }
+
     public void Tick(double now)
     {
         List<(string Room, Lobby L)> due;
-        lock (_gate) due = _lobbies.Select(kv => (kv.Key, kv.Value)).ToList();
+        lock (_gate)
+        {
+            if (_lobbies.Count == 0) return;
+            due = _lobbies.Select(kv => (kv.Key, kv.Value)).ToList();
+        }
         foreach (var (room, l) in due)
         {
             bool sendLoad = false, sendStart = false;
