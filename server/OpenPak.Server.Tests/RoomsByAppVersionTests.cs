@@ -149,6 +149,114 @@ public class RoomsByAppVersionTests
     }
 
     [Fact]
+    public void EmptyDynamicRoomIsEvictedAndHiddenFromSessionLobby()
+    {
+        var leftEvents = new List<string>();
+        var registry = new RoomRegistry();
+        var master = new MasterServerHandler("127.0.0.1:5056", Secret, registry);
+        var game = new GameServerHandler(Secret, registry, roomLeft: (_, r) => leftEvents.Add(r));
+        var name = new NameServerHandler("127.0.0.1:5055", Secret, TestAccounts.Create());
+
+        string Token() => (string)name.Authenticate(new OperationRequest(PhotonCodes.Op.Authenticate, AuthParams(Outbound, "1.3.7")))
+            .Parameters[PhotonCodes.Param.Secret];
+
+        Client SignIn(IOperationHandler role)
+        {
+            var c = new Client();
+            role.OnOperationRequest(c.Peer, new OperationRequest(PhotonCodes.Op.Authenticate, new() { { PhotonCodes.Param.Secret, Token() } }));
+            Assert.Equal(0, c.Responses[^1].ReturnCode);
+            return c;
+        }
+
+        // Host creates room Q35V9E with Outbound 1.3.7 properties
+        var host = SignIn(game);
+        game.OnOperationRequest(host.Peer, new OperationRequest(PhotonCodes.Op.JoinGame, new()
+        {
+            { PhotonCodes.Param.RoomName, "Q35V9E" },
+            { PhotonCodes.Param.GameProperties, new Dictionary<object, object> { { "version", "1.3.7" }, { (byte)255, (byte)4 } } },
+        }));
+        Assert.Equal(1, host.Responses[^1].Parameters[PhotonCodes.Param.ActorNr]);
+
+        // Host leaves -> roomLeft fires and dynamic room is evicted
+        game.OnOperationRequest(host.Peer, new OperationRequest(PhotonCodes.Op.Leave, new()));
+        Assert.Equal(new[] { "Q35V9E" }, leftEvents);
+        Assert.Empty(registry.All);
+
+        // Lobby query for the closed code sees nothing
+        var joinerMaster = SignIn(master);
+        master.OnOperationRequest(joinerMaster.Peer, new OperationRequest(PhotonCodes.Op.JoinLobby, new() { { PhotonCodes.Param.LobbyName, "Q35V9E" } }));
+        var gameList = (Dictionary<string, object>)Assert.Single(joinerMaster.Events, e => e.Code == PhotonCodes.Event.GameList)
+            .Parameters[PhotonCodes.Param.GameList];
+        Assert.Empty(gameList);
+
+        // Re-hosting the same code starts fresh at actor 1
+        var host2 = SignIn(game);
+        game.OnOperationRequest(host2.Peer, new OperationRequest(PhotonCodes.Op.JoinGame, new()
+        {
+            { PhotonCodes.Param.RoomName, "Q35V9E" },
+            { PhotonCodes.Param.GameProperties, new Dictionary<object, object> { { "version", "1.3.7" }, { (byte)255, (byte)2 } } },
+        }));
+        Assert.Equal(1, host2.Responses[^1].Parameters[PhotonCodes.Param.ActorNr]);
+    }
+
+    [Fact]
+    public void DynamicRoomRespectsMaxPlayersIsOpenAndIsVisible()
+    {
+        var server = new Server();
+        // Host creates a 2-player Outbound 1.3.7 room
+        var host = server.GameClient(Outbound, "1.3.7");
+        server.Game.OnOperationRequest(host.Peer, new OperationRequest(PhotonCodes.Op.JoinGame, new()
+        {
+            { PhotonCodes.Param.RoomName, "CAP123" },
+            { PhotonCodes.Param.GameProperties, new Dictionary<object, object>
+                {
+                    { "version", "1.3.7" },
+                    { PhotonCodes.RoomProperty.MaxPlayers, (byte)2 },
+                    { PhotonCodes.RoomProperty.IsOpen, true },
+                    { PhotonCodes.RoomProperty.IsVisible, true },
+                }
+            },
+        }));
+        Assert.Equal(0, host.Responses[^1].ReturnCode);
+
+        // Second player joins cleanly
+        Assert.Equal(2, server.Join(Outbound, "1.3.7", "CAP123"));
+
+        // Third player is rejected with Photon ErrorCode.GameFull (32765)
+        var third = server.GameClient(Outbound, "1.3.7");
+        server.Game.OnOperationRequest(third.Peer, new OperationRequest(PhotonCodes.Op.JoinGame, new() { { PhotonCodes.Param.RoomName, "CAP123" } }));
+        Assert.Equal(32765, third.Responses[^1].ReturnCode);
+
+        // Host closes room (IsOpen=false) -> lobby advertises IsOpen=false, and new room rejects with GameClosed (32764)
+        var host2 = server.GameClient(Outbound, "1.3.7");
+        server.Game.OnOperationRequest(host2.Peer, new OperationRequest(PhotonCodes.Op.JoinGame, new()
+        {
+            { PhotonCodes.Param.RoomName, "CLS123" },
+            { PhotonCodes.Param.GameProperties, new Dictionary<object, object>
+                {
+                    { PhotonCodes.RoomProperty.MaxPlayers, (byte)4 },
+                    { PhotonCodes.RoomProperty.IsOpen, false },
+                    { PhotonCodes.RoomProperty.IsVisible, true },
+                }
+            },
+        }));
+        var listed = server.SessionLobby(Outbound, "1.3.7", "CLS123");
+        var props = (Dictionary<object, object>)listed["CLS123"];
+        Assert.Equal(false, props[PhotonCodes.RoomProperty.IsOpen]);
+
+        var joinerClosed = server.GameClient(Outbound, "1.3.7");
+        server.Game.OnOperationRequest(joinerClosed.Peer, new OperationRequest(PhotonCodes.Op.JoinGame, new() { { PhotonCodes.Param.RoomName, "CLS123" } }));
+        Assert.Equal(32764, joinerClosed.Responses[^1].ReturnCode);
+
+        // Hidden room (IsVisible=false) is omitted from SessionLobby
+        server.Game.OnOperationRequest(host2.Peer, new OperationRequest(PhotonCodes.Op.SetProperties, new()
+        {
+            { PhotonCodes.Param.Properties, new Dictionary<object, object> { { PhotonCodes.RoomProperty.IsVisible, false } } },
+        }));
+        Assert.Empty(server.SessionLobby(Outbound, "1.3.7", "CLS123"));
+    }
+
+    [Fact]
     public void ClientsWithoutAppIdOrVersionKeepTheBareName()
     {
         var server = new Server();

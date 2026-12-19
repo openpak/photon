@@ -149,48 +149,50 @@ public sealed class MasterServerHandler : IOperationHandler, IInitTokenHandler
         var rooms = new Dictionary<string, object>();
         if (req.Parameters.TryGetValue(PLobbyName, out var lobbyObj) && lobbyObj is string lobbyName)
         {
-            // Only a session of the joiner's own AppId + AppVersion: another build's room of the same
-            // name is not listed, as on Photon Cloud.
+            // Only a live session of the joiner's own AppId + AppVersion: another build's room of the
+            // same name (or a dead 0-player room) is not listed, as on Photon Cloud.
             var room = _registry.Find(RoomRegistry.KeyFor(peer?.AppId, peer?.AppVersion, lobbyName));
-            if (room is not null)
+            int playerCount = 0;
+            if (room is not null) lock (room.ActorNumbers) playerCount = room.ActorNumbers.Count;
+            if (room is not null && playerCount > 0)
             {
-                // Fusion's Photon Realtime RoomInfo parser unboxes the well-known numeric
-                // properties as INT — byte-typed values (what EnterRoom stored) throw
-                // InvalidCastException inside the client's event dispatch, the session list
-                // silently stays empty, and the join times out into the generic error.
-                // So: skip the byte-typed well-known keys from the host's stored props and
-                // re-add them as proper types; pass everything else through untouched.
-                // Fusion's Photon Realtime RoomInfo parser unboxes the well-known numeric
-                // properties as INT — byte-typed VALUES (what EnterRoom stored) throw
-                // InvalidCastException inside the client's event dispatch, the session list
-                // silently stays empty, and the join times out into the generic error.
-                // So: skip the byte-typed well-known keys from the host's stored props and
-                // re-add them as proper types; pass everything else through untouched.
-                var props = new Dictionary<object, object>
+                var gp = room.GameProperties;
+                bool isVisible = !gp.TryGetValue((object)RoomIsVisible, out var vis) || vis is not false;
+                if (isVisible)
                 {
-                    { (object)RoomIsOpen, true },
-                    { (object)RoomIsVisible, true },
-                    { (object)RoomPlayerCount, room.ActorNumbers.Count },                    // int
-                    { (object)RoomMaxPlayers, room.GameProperties.TryGetValue((object)RoomMaxPlayers, out var mp)
-                        ? Convert.ToInt32(mp) : 4 },                                         // int
-                };
-                // Read the object-keyed game-property store (not the byte-keyed Properties dict): the
-                // host's custom props (scene/vehicleType/knownPlayers/version) have STRING keys and only
-                // exist here. Passing "version" et al. through is what lets Fusion match the session and
-                // finally send OpJoinGame.
-                foreach (var kv in room.GameProperties)
-                {
-                    if (kv.Key is byte b && (b == RoomPlayerCount || b == RoomMaxPlayers ||
-                                             b == RoomIsOpen || b == RoomIsVisible ||
-                                             b == 251 || b == 250 || b == 248 || b == 243))
-                        continue;   // skip server-internal/custom-marker byte keys (250 = the
-                                    // CustomProperties marker — merging a byte throws client-side;
-                                    // 251 = RemovedFromList — Fusion's RoomInfo.InternalCacheProperties
-                                    // (RVA 0x218cb30) reads it FIRST and drops the room if truthy, so a
-                                    // stray stored 251 would hide the session from the joiner).
-                    props[kv.Key] = kv.Value;
+                    bool isOpen = !gp.TryGetValue((object)RoomIsOpen, out var open) || open is not false;
+                    // Fusion's Photon Realtime RoomInfo parser unboxes the well-known numeric
+                    // properties as INT — byte-typed values (what EnterRoom stored) throw
+                    // InvalidCastException inside the client's event dispatch, the session list
+                    // silently stays empty, and the join times out into the generic error.
+                    // So: skip the byte-typed well-known keys from the host's stored props and
+                    // re-add them as proper types; pass everything else through untouched.
+                    var props = new Dictionary<object, object>
+                    {
+                        { (object)RoomIsOpen, isOpen },
+                        { (object)RoomIsVisible, true },
+                        { (object)RoomPlayerCount, playerCount },                                // int
+                        { (object)RoomMaxPlayers, (gp.TryGetValue((object)RoomMaxPlayers, out var mp) || gp.TryGetValue((object)(byte)243, out mp))
+                            ? Convert.ToInt32(mp) : 4 },                                         // int
+                    };
+                    // Read the object-keyed game-property store (not the byte-keyed Properties dict): the
+                    // host's custom props (scene/vehicleType/knownPlayers/version) have STRING keys and only
+                    // exist here. Passing "version" et al. through is what lets Fusion match the session and
+                    // finally send OpJoinGame.
+                    foreach (var kv in gp)
+                    {
+                        if (kv.Key is byte b && (b == RoomPlayerCount || b == RoomMaxPlayers ||
+                                                 b == RoomIsOpen || b == RoomIsVisible ||
+                                                 b == 251 || b == 250 || b == 248 || b == 243))
+                            continue;   // skip server-internal/custom-marker byte keys (250 = the
+                                        // CustomProperties marker — merging a byte throws client-side;
+                                        // 251 = RemovedFromList — Fusion's RoomInfo.InternalCacheProperties
+                                        // (RVA 0x218cb30) reads it FIRST and drops the room if truthy, so a
+                                        // stray stored 251 would hide the session from the joiner).
+                        props[kv.Key] = kv.Value;
+                    }
+                    rooms[lobbyName] = props;
                 }
-                rooms[lobbyName] = props;
             }
         }
         return new EventData(EvGameList, new() { { PGameListMap, rooms } });

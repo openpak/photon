@@ -3,6 +3,15 @@
 Generated from git history on 2026-09-15. `git log` stays the source
 of truth; this file is the readable summary.
 
+## Unreleased
+
+- Outbound `v10.0.1` (`1.3.7`, raw `655360`) review & room lifecycle hardening:
+  - Clear friend presence via `nx-baas /internal/photon-room-leave` when a room host leaves or disconnects (both direct home rooms and federated region-node rooms) so closed sessions no longer advertise as joinable.
+  - Evict empty dynamic rooms from `RoomRegistry` on leave and omit 0-player rooms from `BuildFusionSessionLobbyEvent`, preventing stale lobby advertisements and ensuring re-hosted room codes start clean at actor 1.
+  - Respect dynamic room `IsOpen`, `IsVisible`, and `MaxPlayers` (`255` and `243`) in `BuildFusionSessionLobbyEvent` and `GameServerHandler.EnterRoom`, rejecting joins into closed (`32764`) or full (`32765`) dynamic rooms.
+  - Raise `FusionSharedRoom.MaxMessagesPerSecond` from `512` to `1024` to give headroom for Outbound `v10.0.1`'s expanded join-sync RPC burst (birds/ducks/NPCs).
+  - Emit Outbound Rewards metrics (`outbound_sessions_hosted`, `outbound_full_convoy`, `outbound_biomes_visited` allowlisted to `startingLevel`/`pacificCoast`/`canyons`/`mountains`) alongside `game_sessions.outbound` from verified Photon room state.
+
 ## v0.20.12 — 2026-12-17
 
 - Gate `UdpListener`'s 15 ms `OnTick` timer via `ShouldTick` (`FusionSharedHost.HasRooms`, `QuantumHost.HasRooms`, `GameServerHandler.HasActiveStumble`) and switch loop timing to monotonic `Stopwatch` timestamps so idle game listeners sleep on the 1 s maintenance interval instead of spinning the .NET thread pool at ~20% CPU while waking immediately on any inbound datagram (prds#574).

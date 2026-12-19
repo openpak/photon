@@ -172,7 +172,12 @@ public sealed class HealthHostedService : BackgroundService
         }
         report.ApplyTo(_rooms, _nodes);
         if (report.Identity is { Length: > 0 } identity && _publisher is not null)
-            _ = _publisher.PublishAsync(identity, report.Room, report.AppId);
+        {
+            if (report.Actors.Contains(1))
+                _ = _publisher.PublishAsync(identity, report.Room, report.AppId);
+            else
+                _ = _publisher.PublishLeaveAsync(identity);
+        }
         status = 200;
         return JsonSerializer.Serialize(new { ok = true });
     }

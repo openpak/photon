@@ -51,7 +51,10 @@ interop oracle suite runs too; without it, those tests are skipped and the rest 
 ## Rewards session events
 
 To feed `game_sessions.<game>` rewards, add `OPENPAK_PHOTON_REWARDS=<appid>=<slug>,...` to the container
-(for example Outbound `cffbe809-5036-43d8-84a1-7bf16c924721=outbound`). The container also needs
+(for example Outbound `cffbe809-5036-43d8-84a1-7bf16c924721=outbound`). For Outbound rooms the watcher also
+emits `outbound_sessions_hosted` (host with ≥2 mapped players), `outbound_full_convoy` (≥4 mapped players),
+and `outbound_biomes_visited` (distinct playable scenes `startingLevel`, `pacificCoast`, `canyons`,
+`mountains` from `GameProperties["scene"]`). The container also needs
 `OPENPAK_BAAS_URL`, `NX_INTERNAL_KEY` (or `OPENPAK_INTERNAL_KEY`), `REWARDS_EVENTS_URL` and `REWARDS_EVENTS_KEY`. The startup log
 shows `rewards watcher enabled`. Do not map Moving Out 2: the t17 host already sends its sessions.
 See [configuration.md](configuration.md).

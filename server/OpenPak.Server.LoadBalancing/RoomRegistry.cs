@@ -189,6 +189,22 @@ public sealed class RoomRegistry
     public Room? Find(string key) => _rooms.TryGetValue(key, out var r) ? r : null;
     public IReadOnlyCollection<Room> All => (IReadOnlyCollection<Room>)_rooms.Values;
 
+    /// <summary>Removes a dynamic room (and its relay session) when no actors remain, so dead rooms
+    /// do not linger in lobby listings, leak memory, or preserve stale creator properties / actor
+    /// counters if the same room code is hosted again later.</summary>
+    public bool RemoveIfEmpty(string key)
+    {
+        if (!_rooms.TryGetValue(key, out var room)) return false;
+        lock (room.ActorNumbers)
+        {
+            if (room.ActorNumbers.Count > 0) return false;
+        }
+        if (!_rooms.TryRemove(new KeyValuePair<string, Room>(key, room))) return false;
+        if (_sessions.TryGetValue(key, out var session) && session.Count == 0)
+            _sessions.TryRemove(new KeyValuePair<string, RoomSession>(key, session));
+        return true;
+    }
+
     /// <summary>Resolves an operator-typed room/realm name to the key of the room it names, tolerating dash
     /// variants (ASCII hyphen vs Unicode en/em-dash — the live room name carries an em-dash a console code
     /// page can't type), case, and whitespace. Matches the public name (or an exact key). When builds of

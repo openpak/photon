@@ -85,7 +85,10 @@ public sealed class GameServerHandler : IOperationHandler, IInitTokenHandler
     private const byte PLeaveMasterClientId = PhotonCodes.Param.MasterClientId;
     private const byte PFusionTopology = 213;  // JoinGame: "Shared" or "ClientServer", Fusion's own key
     private const byte RoomMasterClientId = PhotonCodes.RoomProperty.MasterClientId;
+    private const byte RoomIsOpen = PhotonCodes.RoomProperty.IsOpen;
     private const short ErrorOperationDenied = -3; // Photon ErrorCode.OperationNotAllowedInCurrentState
+    private const short ErrorGameClosed = 32764;   // Photon ErrorCode.GameClosed
+    private const short ErrorGameFull = 32765;     // Photon ErrorCode.GameFull
 
     private static bool IsReservedRoomPropertyKey(object? key)
         => key is byte b && b >= PhotonCodes.RoomProperty.EmptyRoomTtl;
@@ -101,8 +104,10 @@ public sealed class GameServerHandler : IOperationHandler, IInitTokenHandler
     private readonly IRoomLifecycleListener? _lifecycle;
     private readonly bool _trustLanAdmin;
     private readonly Action<PeerConnection, string>? _roomCreated;
+    private readonly Action<PeerConnection, string>? _roomLeft;
     /// <summary>Region node: a room's membership changed, report it home. The peer is the creator on
-    /// the first join (so home can publish presence), null on a leave.</summary>
+    /// the first join (so home can publish presence), or the departing host when leaving (so home can
+    /// clear presence), null otherwise.</summary>
     private readonly Action<Room, PeerConnection?>? _roomChanged;
     private readonly IFusionSessionHost? _fusion;
     private readonly Quantum.QuantumHost? _quantum;
@@ -126,7 +131,8 @@ public sealed class GameServerHandler : IOperationHandler, IInitTokenHandler
                              bool trustLanAdmin = false, Action<PeerConnection, string>? roomCreated = null,
                              IFusionSessionHost? fusion = null, Action<Room, PeerConnection?>? roomChanged = null,
                              TokenKeys? keys = null, Quantum.QuantumHost? quantum = null,
-                             IEnumerable<string>? quantumAppIds = null, Quantum.StumbleLobbyHost? stumble = null)
+                             IEnumerable<string>? quantumAppIds = null, Quantum.StumbleLobbyHost? stumble = null,
+                             Action<PeerConnection, string>? roomLeft = null)
     {
         _quantum = quantum;
         _stumble = stumble;
@@ -141,6 +147,7 @@ public sealed class GameServerHandler : IOperationHandler, IInitTokenHandler
         _allowAnonymousLan = allowAnonymousLan;
         _trustLanAdmin = trustLanAdmin;
         _roomCreated = roomCreated;
+        _roomLeft = roomLeft;
         _accounts = accounts;
         _motd = motd;
         _lifecycle = lifecycle;
@@ -192,11 +199,14 @@ public sealed class GameServerHandler : IOperationHandler, IInitTokenHandler
         session.Leave(state.Actor);
         var left = _registry.Find(state.RoomKey);
         left?.RemoveActor(state.Actor);
-        if (left is not null) _roomChanged?.Invoke(left, null);
+        if (state.Actor == 1) _roomLeft?.Invoke(peer, state.RoomName);
+        if (left is not null) _roomChanged?.Invoke(left, state.Actor == 1 ? peer : null);
         _fusion?.PlayerLeft(state.RoomKey, state.Actor);
         _quantum?.PlayerLeft(state.RoomKey, state.Actor);
         _stumble?.Left(state.RoomKey, state.Actor);
         _lifecycle?.OnLeft(state.RoomKey, state.Actor, session);   // plugins free per-actor state (e.g. team slot)
+        if (left is not null && _realms?.Get(state.RoomName) is null && session.Count == 0)
+            _registry.RemoveIfEmpty(state.RoomKey);
     }
 
     public void OnOperationRequest(PeerConnection peer, OperationRequest request) => _router.Dispatch(peer, request);
@@ -488,10 +498,16 @@ public sealed class GameServerHandler : IOperationHandler, IInitTokenHandler
         }
     }
 
-    /// <summary>The room's MaxPlayers game property (255) as its creator set it, or 0 when absent.</summary>
-    private int RoomMaxPlayers(string roomKey) =>
-        _registry.Find(roomKey)?.GameProperties.TryGetValue(PhotonCodes.RoomProperty.MaxPlayers, out var value) == true
-        && value is byte or short or int or long ? Convert.ToInt32(value) : 0;
+    /// <summary>The room's MaxPlayers game property (255 or 243) as its creator set it, or 0 when absent.</summary>
+    private int RoomMaxPlayers(string roomKey)
+    {
+        var gp = _registry.Find(roomKey)?.GameProperties;
+        if (gp is null) return 0;
+        if ((gp.TryGetValue(PhotonCodes.RoomProperty.MaxPlayers, out var value) || gp.TryGetValue((byte)243, out value))
+            && value is byte or short or int or long)
+            return Convert.ToInt32(value);
+        return 0;
+    }
 
     /// <summary>True for a peer that joined a ClientServer room somebody else made: a Fusion client,
     /// whose server is the room's host actor.</summary>
@@ -635,6 +651,25 @@ public sealed class GameServerHandler : IOperationHandler, IInitTokenHandler
         {
             Log.Warn("GameServer", $"EnterRoom rejected {Redact.Room(name)}: full ({room.ActorNumbers.Count}/{realm.MaxPlayers}) -> rc=-6");
             return (new OperationResponse(r.OperationCode, -6, "Room full", new()), new EventData(EvJoin, new()));
+        }
+
+        // Enforce Photon room open/capacity state on dynamic (non-realm) rooms once populated (e.g.
+        // Outbound's 4-player cap and closed sessions).
+        if (realm is null && room.ActorNumbers.Count > 0)
+        {
+            var gp = room.GameProperties;
+            if (gp.TryGetValue((object)RoomIsOpen, out var open) && open is false)
+            {
+                Log.Warn("GameServer", $"EnterRoom rejected {Redact.Room(name)}: room closed -> rc={ErrorGameClosed}");
+                return (new OperationResponse(r.OperationCode, ErrorGameClosed, "Game closed", new()), new EventData(EvJoin, new()));
+            }
+            if ((gp.TryGetValue((object)PhotonCodes.RoomProperty.MaxPlayers, out var mp) || gp.TryGetValue((object)(byte)243, out mp))
+                && mp is byte or short or int or long && Convert.ToInt32(mp) is int maxPlayers
+                && maxPlayers > 0 && room.ActorNumbers.Count >= maxPlayers)
+            {
+                Log.Warn("GameServer", $"EnterRoom rejected {Redact.Room(name)}: full ({room.ActorNumbers.Count}/{maxPlayers}) -> rc={ErrorGameFull}");
+                return (new OperationResponse(r.OperationCode, ErrorGameFull, "Game full", new()), new EventData(EvJoin, new()));
+            }
         }
 
         int actor = room.AddActor();

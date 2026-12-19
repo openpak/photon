@@ -94,8 +94,10 @@ public sealed class MemoryRewardsStore : IRewardsStore
     public void Put(string name, string body) => _d[name] = body;
 }
 
-/// <summary>One room as the clock sees it: a unique id, its metric, and the mapped players' subjects.</summary>
-public sealed record ClockRoom(string Id, string Metric, IReadOnlyCollection<string> Subjects);
+/// <summary>One room (or room-scoped metric track) as the clock sees it: a unique clock id, its metric,
+/// the mapped players' subjects, the distinct key sent to rewards (defaults to <see cref="Id"/>), and the
+/// minimum distinct mapped players required for the clock to run.</summary>
+public sealed record ClockRoom(string Id, string Metric, IReadOnlyCollection<string> Subjects, string? EventKey = null, int MinPlayers = 2);
 
 public sealed record SessionEvent(string EventId, string Metric, string RoomId, string Subject, DateTime At);
 
@@ -181,7 +183,8 @@ public sealed class SessionClock
         foreach (var room in rooms.OrderBy(r => r.Id, StringComparer.Ordinal))
         {
             var subjects = room.Subjects.Where(s => !string.IsNullOrEmpty(s)).Distinct().ToList();
-            if (subjects.Count < 2) continue;
+            if (subjects.Count < room.MinPlayers) continue;
+            var eventKey = string.IsNullOrEmpty(room.EventKey) ? room.Id : room.EventKey;
             foreach (var subject in subjects)
             {
                 var k = room.Id + "\0" + subject;
@@ -190,7 +193,7 @@ public sealed class SessionClock
                 if (!_emitted.ContainsKey(k) && now - since >= _min)
                 {
                     _emitted[k] = now;
-                    events.Add(new SessionEvent($"{room.Metric}:{room.Id}:switch:{subject}", room.Metric, room.Id, subject, now));
+                    events.Add(new SessionEvent($"{room.Metric}:{room.Id}:switch:{subject}", room.Metric, eventKey, subject, now));
                 }
             }
         }
@@ -454,6 +457,17 @@ public sealed class RewardsWatcher
         finally { _sync.Release(); }
     }
 
+    /// <summary>Maps Outbound's playable Unity scene names (<c>GameProperties["scene"]</c>) to canonical
+    /// Rewards biome keys. Menu/loading scenes (<c>title</c>, <c>loadingScreen</c>, etc.) return null.</summary>
+    public static string? OutboundBiome(string? scene) => scene?.Trim().ToLowerInvariant() switch
+    {
+        "startinglevel" => "starting",
+        "pacificcoast" => "coast",
+        "canyons" => "canyons",
+        "mountains" => "mountains",
+        _ => null,
+    };
+
     private async Task TickLockedAsync()
     {
         var now = _now();
@@ -463,11 +477,11 @@ public sealed class RewardsWatcher
         {
             if (!_metricByAppId.TryGetValue(room.AppId, out var metric)) continue;
             var session = _registry.FindSession(room.Key);
-            var userIds = new List<string>();
+            var actorUsers = new List<(int Actor, string UserId)>();
             if (session is not null)
                 foreach (var actor in session.Actors())
-                    if (session.PeerOf(actor) is { SteamId: { Length: > 0 } uid }) userIds.Add(uid);
-            if (userIds.Count == 0) continue;
+                    if (session.PeerOf(actor) is { SteamId: { Length: > 0 } uid }) actorUsers.Add((actor, uid));
+            if (actorUsers.Count == 0) continue;
             if (!_incarnation.TryGetValue(room.Key, out var inc) || now - inc.LastLive > Reuse)
             {
                 _incarnation[room.Key] = inc = new Incarnation { Id = $"{room.Name}@{new DateTimeOffset(now).ToUnixTimeSeconds()}" };
@@ -476,9 +490,28 @@ public sealed class RewardsWatcher
             if (now - inc.LastLive > TimeSpan.FromSeconds(30)) dirty = true;
             inc.LastLive = now;
             var subjects = new List<string>();
-            foreach (var uid in userIds.Distinct())
-                if (await SubjectAsync(uid, now).ConfigureAwait(false) is { } s) subjects.Add(s);
+            string? hostSubject = null;
+            foreach (var (actor, uid) in actorUsers)
+            {
+                if (await SubjectAsync(uid, now).ConfigureAwait(false) is not { } s) continue;
+                if (!subjects.Contains(s)) subjects.Add(s);
+                if (actor == 1) hostSubject = s;
+            }
             rooms.Add(new ClockRoom(inc.Id, metric, subjects));
+
+            // Outbound-specific Rewards metrics derived solely from verified Photon room state:
+            // hosted co-op sessions (actor 1 with >=2 mapped players), full 4-player convoys, and
+            // distinct playable biomes visited (GameProperties["scene"]).
+            if (metric == "game_sessions.outbound")
+            {
+                if (subjects.Count >= 2 && !string.IsNullOrEmpty(hostSubject))
+                    rooms.Add(new ClockRoom($"host:{inc.Id}", "outbound_sessions_hosted", new[] { hostSubject }, EventKey: inc.Id, MinPlayers: 1));
+                if (subjects.Count >= 4)
+                    rooms.Add(new ClockRoom($"convoy:{inc.Id}", "outbound_full_convoy", subjects, EventKey: inc.Id, MinPlayers: 4));
+                if (room.GameProperties.TryGetValue("scene", out var rawScene) && rawScene is string sceneName
+                    && OutboundBiome(sceneName) is { } biome)
+                    rooms.Add(new ClockRoom($"biome:{biome}:{inc.Id}", "outbound_biomes_visited", subjects, EventKey: biome, MinPlayers: 2));
+            }
         }
         foreach (var k in _incarnation.Where(kv => now - kv.Value.LastLive > Forget).Select(kv => kv.Key).ToList())
         { _incarnation.Remove(k); dirty = true; }

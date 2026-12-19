@@ -112,4 +112,26 @@ public class AccountRoomPublisherTests
         Assert.DoesNotContain("SECRETIDENTITY123", output);
         Assert.DoesNotContain("SR998877", output);
     }
+
+    [Fact]
+    public async Task Publishes_room_leave_to_the_adapter()
+    {
+        var capture = new Capture();
+        var publisher = new AccountRoomPublisher(new HttpClient(capture), "http://nx-baas:20070/", "key", "0100ED9024EB8000");
+
+        await publisher.PublishLeaveAsync("nex:nx2.abc.def");
+
+        Assert.Equal("http://nx-baas:20070/internal/photon-room-leave", capture.Request!.RequestUri!.ToString());
+        Assert.Equal("key", Assert.Single(capture.Request.Headers.GetValues("X-Internal-Key")));
+        var body = JsonDocument.Parse(capture.Body).RootElement;
+        Assert.Equal("nex:nx2.abc.def", body.GetProperty("identity").GetString());
+    }
+
+    [Fact]
+    public async Task Publishes_no_leave_when_unconfigured()
+    {
+        var capture = new Capture();
+        await new AccountRoomPublisher(new HttpClient(capture), null, "key", "0100ED9024EB8000").PublishLeaveAsync("bsdid:x");
+        Assert.Null(capture.Request);
+    }
 }

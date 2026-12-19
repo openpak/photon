@@ -89,4 +89,28 @@ public sealed class AccountRoomPublisher
             Log.Warn("Account", $"Room presence publish failed: {ex.GetType().Name}");
         }
     }
+
+    /// <summary>
+    /// Clears the player's room presence on <c>nx-baas /internal/photon-room-leave</c> when they leave
+    /// or disconnect from a hosted room, so a friend's list does not advertise a closed session.
+    /// </summary>
+    public async Task PublishLeaveAsync(string identity)
+    {
+        if (string.IsNullOrEmpty(_baseUrl) || string.IsNullOrEmpty(identity)) return;
+        try
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Post, $"{_baseUrl}/internal/photon-room-leave");
+            if (!string.IsNullOrEmpty(_internalKey)) request.Headers.Add("X-Internal-Key", _internalKey);
+            request.Content = JsonContent.Create(new { identity });
+            using var response = await _http.SendAsync(request).ConfigureAwait(false);
+            if (!response.IsSuccessStatusCode)
+                Log.Warn("Account", $"Room presence leave failed: HTTP {(int)response.StatusCode}");
+            else
+                Log.Info("Account", "Cleared room presence on leave");
+        }
+        catch (Exception ex)
+        {
+            Log.Warn("Account", $"Room presence leave failed: {ex.GetType().Name}");
+        }
+    }
 }

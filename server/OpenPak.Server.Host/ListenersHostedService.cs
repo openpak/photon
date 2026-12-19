@@ -155,13 +155,18 @@ public sealed class ListenersHostedService : BackgroundService
                                       if (reporter is null && peer.SteamId is { } userId && accountIdentities.Find(userId) is { } bsDid)
                                           _ = accountPublisher.PublishAsync(bsDid, room, peer.AppId);
                                   }, fusion,
-                                  roomChanged: reporter is null ? null : (room, creator) =>
+                                  roomChanged: reporter is null ? null : (room, peerForPresence) =>
                                   {
-                                      // The creator's identity travels with the first report so home can
-                                      // turn the room into that player's friend presence.
-                                      string? identity = creator?.SteamId is { } uid ? accountIdentities.Find(uid) : null;
+                                      // The host's identity travels on first join (publish presence) and when
+                                      // the host leaves (clear presence when the room empties).
+                                      string? identity = peerForPresence?.SteamId is { } uid ? accountIdentities.Find(uid) : null;
                                       _ = reporter.ReportAsync(room, identity);
-                                  }, keys: _keys, quantum: quantum, quantumAppIds: quantumAppIds, stumble: stumble);
+                                  }, keys: _keys, quantum: quantum, quantumAppIds: quantumAppIds, stumble: stumble,
+                                  roomLeft: (peer, room) =>
+                                  {
+                                      if (reporter is null && peer.SteamId is { } userId && accountIdentities.Find(userId) is { } bsDid)
+                                          _ = accountPublisher.PublishLeaveAsync(bsDid);
+                                  });
         var game = new UdpListener("GameServer", s.Ports.GameServer, gameHandler, s.Listener);
         // See ServerPorts.NameServerAlt: pairs with NameServerAlt/MasterServerAlt for a client using
         // Photon's modern default UDP ports (27000/27001/27002).

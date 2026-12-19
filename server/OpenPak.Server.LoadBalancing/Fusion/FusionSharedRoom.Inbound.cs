@@ -19,8 +19,9 @@ public sealed partial class FusionSharedRoom
     private const int MaxFullRecordBytes = FusionRelayCodec.MaxNotifyPayloadBytes - 2048;
     /// <summary>Reliable messages a client may have waiting behind a sequence gap before it is dropped.</summary>
     private const int MaxPendingInbound = 1024;
-    /// <summary>Messages one client may send per second (Outbound's join sync is a burst of ~134).</summary>
-    private const int MaxMessagesPerSecond = 512;
+    /// <summary>Messages one client may send per second (Outbound 0.6.0's join sync was ~134; v10.0.1
+    /// adds bird-perch and duck initial-sync bursts on top of NPC/milestone/save sync).</summary>
+    private const int MaxMessagesPerSecond = 1024;
     private const int MaxQueued = 8192, MaxQueuedUnreliable = 1024;
     /// <summary>Destroyed transform-object ids remembered so late records for them still parse (§4.7).</summary>
     private const int MaxRememberedTransformIds = 65_536;

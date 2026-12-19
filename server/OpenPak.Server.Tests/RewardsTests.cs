@@ -99,12 +99,15 @@ public class RewardsTests
         await w.TickAsync();
         now = T0.AddMinutes(3.5);
         await w.TickAsync();
-        Assert.Equal(2, sent.Count);
-        Assert.All(sent, e => Assert.StartsWith("game_sessions.outbound:room@", e.EventId));
-        Assert.Equal(new[] { "baas-a", "baas-b" }, sent.Select(e => e.Subject).OrderBy(s => s).ToArray());
+        var sessions = sent.Where(e => e.Metric == "game_sessions.outbound").ToList();
+        Assert.Equal(2, sessions.Count);
+        Assert.All(sessions, e => Assert.StartsWith("game_sessions.outbound:room@", e.EventId));
+        Assert.Equal(new[] { "baas-a", "baas-b" }, sessions.Select(e => e.Subject).OrderBy(s => s).ToArray());
+        var hosted = Assert.Single(sent, e => e.Metric == "outbound_sessions_hosted");
+        Assert.Equal("baas-a", hosted.Subject);
         now = T0.AddMinutes(9);
         await w.TickAsync();
-        Assert.Equal(2, sent.Count);
+        Assert.Equal(3, sent.Count);
     }
 
     sealed class Factory(SqliteConnection c) : IDbContextFactory<OpenPakDbContext>
@@ -138,9 +141,14 @@ public class RewardsTests
         var second = new List<SessionEvent>();
         var w2 = new RewardsWatcher(reg, ids, map, TimeSpan.FromMinutes(3), resolve, second.Add, () => now, new SqlRewardsStore(new Factory(conn)));
         now = T0.AddMinutes(3.5); await w2.TickAsync();
-        Assert.Equal(2, second.Count); Assert.Equal(2, calls);
-        var firstIds = second.Select(e => e.EventId).OrderBy(x => x).ToArray();
+        Assert.Equal(2, calls);
+        var sessionEvents = second.Where(e => e.Metric == "game_sessions.outbound").ToList();
+        Assert.Equal(2, sessionEvents.Count);
+        var firstIds = sessionEvents.Select(e => e.EventId).OrderBy(x => x).ToArray();
         Assert.All(firstIds, i => Assert.StartsWith("game_sessions.outbound:room@" + new DateTimeOffset(T0).ToUnixTimeSeconds() + ":switch:", i));
+        var hostedEv = Assert.Single(second, e => e.Metric == "outbound_sessions_hosted");
+        Assert.Equal("baas-a", hostedEv.Subject);
+        Assert.Equal("room@" + new DateTimeOffset(T0).ToUnixTimeSeconds(), hostedEv.RoomId);
 
         // boot 3: already counted, never again, even though the registry was empty for a while
         now = T0.AddMinutes(6);
@@ -202,6 +210,68 @@ public class RewardsTests
         stub.Status = HttpStatusCode.Unauthorized;
         Assert.Null(await resolve("bsdid:x"));
     }
+
+    [Fact]
+    public async Task Outbound_emits_hosted_full_convoy_and_distinct_biomes()
+    {
+        var reg = new RoomRegistry();
+        var ids = new AccountIdentityRegistry();
+        var u1 = ids.Register("bsdid:1"); var u2 = ids.Register("bsdid:2");
+        var u3 = ids.Register("bsdid:3"); var u4 = ids.Register("bsdid:4");
+        var key = RoomRegistry.KeyFor("ob-app", "1.3.7", "CAMP42");
+        var room = reg.GetOrCreate(key);
+        room.SetProperties(null, new Dictionary<object, object> { { "scene", "title" } }); // ignored menu scene
+        var sess = reg.Session(key);
+        sess.Join(1, Peer(u1, "ob-app"));
+        sess.Join(2, Peer(u2, "ob-app"));
+        sess.Join(3, Peer(u3, "ob-app"));
+
+        var now = T0;
+        var sent = new List<SessionEvent>();
+        var w = new RewardsWatcher(reg, ids, PhotonRewards.Parse("ob-app=outbound"), TimeSpan.FromMinutes(3),
+            id => Task.FromResult<string?>("sub-" + id[^1]), sent.Add, () => now);
+
+        // 3 players in menu scene -> only game_sessions + hosted after 3m (no convoy, no biome)
+        await w.TickAsync();
+        now = T0.AddMinutes(3.5);
+        await w.TickAsync();
+        Assert.Equal(3, sent.Count(e => e.Metric == "game_sessions.outbound"));
+        Assert.Single(sent, e => e.Metric == "outbound_sessions_hosted" && e.Subject == "sub-1");
+        Assert.DoesNotContain(sent, e => e.Metric == "outbound_full_convoy");
+        Assert.DoesNotContain(sent, e => e.Metric == "outbound_biomes_visited");
+
+        // 4th player joins and host enters startingLevel -> after 3m, full convoy + starting biome fire
+        sess.Join(4, Peer(u4, "ob-app"));
+        room.SetProperties(null, new Dictionary<object, object> { { "scene", "startingLevel" } });
+        now = T0.AddMinutes(4);
+        await w.TickAsync();
+        now = T0.AddMinutes(7.5);
+        await w.TickAsync();
+        Assert.Equal(4, sent.Count(e => e.Metric == "outbound_full_convoy"));
+        Assert.Equal(4, sent.Count(e => e.Metric == "outbound_biomes_visited" && e.RoomId == "starting"));
+
+        // Crew transitions to pacificCoast -> after 3m, coast biome fires for all 4
+        room.SetProperties(null, new Dictionary<object, object> { { "scene", "pacificCoast" } });
+        now = T0.AddMinutes(8);
+        await w.TickAsync();
+        now = T0.AddMinutes(11.5);
+        await w.TickAsync();
+        Assert.Equal(4, sent.Count(e => e.Metric == "outbound_biomes_visited" && e.RoomId == "coast"));
+        Assert.Equal(1, sent.Count(e => e.Metric == "outbound_sessions_hosted"));
+        Assert.Equal(4, sent.Count(e => e.Metric == "outbound_full_convoy"));
+    }
+
+    [Theory]
+    [InlineData("startingLevel", "starting")]
+    [InlineData("pacificCoast", "coast")]
+    [InlineData("canyons", "canyons")]
+    [InlineData("mountains", "mountains")]
+    [InlineData("title", null)]
+    [InlineData("loadingScreen", null)]
+    [InlineData("custom-spoofed", null)]
+    [InlineData(null, null)]
+    public void OutboundBiome_allowlists_playable_scenes_only(string? scene, string? expected) =>
+        Assert.Equal(expected, RewardsWatcher.OutboundBiome(scene));
 
     sealed class NullHandler : IOperationHandler
     {
