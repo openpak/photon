@@ -238,7 +238,7 @@ public sealed class GameServerHandler : IOperationHandler, IInitTokenHandler
                 {
                     { PActorNr, already.Actor },
                     { PGameProperties, gameProperties },
-                    { PActorProperties, new Dictionary<byte, object>() },
+                    { PActorProperties, existingRoom.AllActorProperties() },
                 }));
                 Log.Debug("GameServer", $"{peer.PeerTag} repeated join for {Redact.Room(already.RoomName)} actor={already.Actor}");
                 return;
@@ -493,8 +493,28 @@ public sealed class GameServerHandler : IOperationHandler, IInitTokenHandler
             // Join): plain Realtime titles use code 100 for their own traffic (Unrailed's keepalive),
             // and swallowing it made both players time out ~14 s after joining.
             if (_fusion is not null && ec == FusionProtocol.ProtocolPackageEventCode && state.FusionVersion is not null) return;
-            // Not a server command: relay this gameplay event to the other actors in the room.
-            _registry.Session(state.RoomKey).RelayFrom(state.Actor, new EventData(ec, new() { { PData, data } }), peer.CurrentInboundUnreliable);
+            // Not a server command: relay this gameplay event to the target actors in the room,
+            // stamped with PActorNr (254) so LoadBalancingClient exposes EventData.Sender (required
+            // by Netcode-over-Photon titles like Hello Kitty Island Adventure).
+            var relaySession = _registry.Session(state.RoomKey);
+            var relayedEvent = new EventData(ec, new() { { PActorNr, state.Actor }, { PData, data } });
+            if (request.Parameters.TryGetValue(PActorList, out var rawTargets) && rawTargets is int[] targetActors && targetActors.Length > 0)
+            {
+                relaySession.RelayToActors(state.Actor, relayedEvent, targetActors, peer.CurrentInboundUnreliable);
+            }
+            else if (request.Parameters.TryGetValue(PhotonCodes.Param.ReceiverGroup, out var rawGroup) && rawGroup is byte group && group != 0)
+            {
+                if (group == 1) // ReceiverGroup.All
+                    relaySession.RelayToAll(state.Actor, relayedEvent, peer.CurrentInboundUnreliable);
+                else if (group == 2 && _registry.Find(state.RoomKey)?.MasterClientId is int master) // ReceiverGroup.MasterClient
+                    relaySession.RelayToActors(state.Actor, relayedEvent, new[] { master }, peer.CurrentInboundUnreliable);
+                else
+                    relaySession.RelayFrom(state.Actor, relayedEvent, peer.CurrentInboundUnreliable);
+            }
+            else
+            {
+                relaySession.RelayFrom(state.Actor, relayedEvent, peer.CurrentInboundUnreliable);
+            }
         }
     }
 
@@ -685,8 +705,24 @@ public sealed class GameServerHandler : IOperationHandler, IInitTokenHandler
         if (actor == 1 && r.Parameters.TryGetValue(PGameProperties, out var creatorGp)
                         && creatorGp is System.Collections.IDictionary creatorProps)
             room.SetProperties(null, creatorProps);
+        if (actor == 1)
+        {
+            if (r.Parameters.TryGetValue(PhotonCodes.Param.PublishUserId, out var pubUid) && pubUid is true)
+                room.PublishUserId = true;
+            if (r.Parameters.TryGetValue(PhotonCodes.Param.RoomOptionFlags, out var rawFlags)
+                && rawFlags is byte or short or int or long
+                && (Convert.ToInt32(rawFlags) & PhotonCodes.RoomOptionFlag.BroadcastPropsChangeToAll) != 0)
+                room.BroadcastPropsChangeToAll = true;
+        }
         if (actor == 1 && _stumble is not null && peer?.AppId is { } stumbleCreatorApp && _quantumAppIds.Contains(stumbleCreatorApp))
             room.SetProperties(null, _stumble.InitialProperties(room.Key));
+
+        // Persist any incoming PlayerProperties (249) sent on join, and stamp ActorProperty.UserId
+        // (253) when the room creator set PublishUserId = true (required by HKIA's RoomOwner check).
+        if (r.Parameters.TryGetValue(PActorProperties, out var incomingAp) && incomingAp is System.Collections.IDictionary actorPropsDict)
+            room.SetProperties(actor, actorPropsDict);
+        if (room.PublishUserId && peer?.SteamId is { Length: > 0 } actorUserId)
+            room.SetProperties(actor, new Dictionary<object, object> { [PhotonCodes.ActorProperty.UserId] = actorUserId });
 
         // Stamp the realm ruleset into the room's game properties so the client sees it in-room.
         // MasterClientId is a well-known Photon room property (never previously populated here) that
@@ -708,17 +744,22 @@ public sealed class GameServerHandler : IOperationHandler, IInitTokenHandler
         if (!string.IsNullOrWhiteSpace(motdText)) gameProps["motd"] = motdText!;
         Log.Debug("GameServer", $"EnterRoom gameProps={Redact.Value(gameProps)} motd={(motdText is null ? "<none>" : $"\"{motdText}\"")}");
 
+        var allActorProps = room.AllActorProperties();
+        var joiningActorProps = room.ActorProperties(actor);
         var response = new OperationResponse(r.OperationCode, 0, null, new()
         {
             { PActorNr, actor },
             { PGameProperties, gameProps },
-            { PActorProperties, new Dictionary<byte, object>() },
+            { PActorProperties, allActorProps },
         });
-        var join = new EventData(EvJoin, new()
+        var joinParams = new Dictionary<byte, object>
         {
             { PActorNr, actor },
             { PActorList, room.ActorNumbers.ToArray() },
-        });
+        };
+        if (joiningActorProps.Count > 0)
+            joinParams[PActorProperties] = new Dictionary<object, object>(joiningActorProps);
+        var join = new EventData(EvJoin, joinParams);
         return (response, join);
     }
 
@@ -777,10 +818,14 @@ public sealed class GameServerHandler : IOperationHandler, IInitTokenHandler
                 var target = actorNr ?? 0;
                 var ev = new EventData(EvPropertiesChanged, new()
                 {
+                    { PActorNr, sender },
                     { PProperties, props },
                     { PTargetActorNr, target },
                 });
-                _registry.Session(roomKey!).RelayFrom(sender, ev);   // reliable: appearance must not drop
+                if (room.BroadcastPropsChangeToAll)
+                    _registry.Session(roomKey!).RelayToAll(sender, ev);
+                else
+                    _registry.Session(roomKey!).RelayFrom(sender, ev);   // reliable: appearance must not drop
             }
         }
         else

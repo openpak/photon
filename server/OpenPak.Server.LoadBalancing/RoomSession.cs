@@ -148,6 +148,52 @@ public sealed class RoomSession
                     peer.RaiseEvent(extra, unreliable);
     }
 
+    /// <summary>Runs the interceptor chain over <paramref name="ev"/> and sends the verdict to the
+    /// explicit <paramref name="targetActors"/> (Photon <c>RaiseEventOptions.TargetActors</c>, param 252).</summary>
+    public void RelayToActors(int senderActor, EventData ev, IReadOnlyCollection<int> targetActors, bool unreliable = false)
+    {
+        var verdict = _chain.Run(new EventContext(RoomName, senderActor, ev, unreliable));
+        if (verdict.Action == RelayAction.Drop) return;
+
+        List<PeerConnection> recipients;
+        List<PeerConnection>? originateTargets = null;
+        lock (_gate)
+        {
+            recipients = new List<PeerConnection>(targetActors.Count);
+            foreach (var target in targetActors)
+                if (_members.TryGetValue(target, out var peer)) recipients.Add(peer);
+            if (verdict.Originated.Count > 0) originateTargets = new List<PeerConnection>(_members.Values);
+        }
+
+        foreach (var peer in recipients)
+            if (verdict.Event is not null) peer.RaiseEvent(verdict.Event, unreliable);
+
+        if (originateTargets is not null)
+            foreach (var extra in verdict.Originated)
+                foreach (var peer in originateTargets)
+                    peer.RaiseEvent(extra, unreliable);
+    }
+
+    /// <summary>Runs the interceptor chain over <paramref name="ev"/> and fans the verdict out to
+    /// EVERY actor in the room including <paramref name="senderActor"/> (Photon <c>ReceiverGroup.All</c>
+    /// and <c>RoomOptions.BroadcastPropsChangeToAll</c>).</summary>
+    public void RelayToAll(int senderActor, EventData ev, bool unreliable = false)
+    {
+        var verdict = _chain.Run(new EventContext(RoomName, senderActor, ev, unreliable));
+        if (verdict.Action == RelayAction.Drop) return;
+
+        List<PeerConnection> recipients;
+        lock (_gate) recipients = new List<PeerConnection>(_members.Values);
+
+        foreach (var peer in recipients)
+            if (verdict.Event is not null) peer.RaiseEvent(verdict.Event, unreliable);
+
+        if (verdict.Originated.Count > 0)
+            foreach (var extra in verdict.Originated)
+                foreach (var peer in recipients)
+                    peer.RaiseEvent(extra, unreliable);
+    }
+
     /// <summary>
     /// Replays the room's cached instantiation events to a single newly-joined actor (reliably, in
     /// insertion order) so the newcomer renders the world that already exists. Mirrors how the Photon

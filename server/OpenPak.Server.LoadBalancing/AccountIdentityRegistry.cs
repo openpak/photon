@@ -15,13 +15,52 @@ public sealed class AccountIdentityRegistry
     /// Mints the peer's public Photon UserId and remembers the credential it came from. The UserId is
     /// derived from <see cref="StableKey"/>, NOT from the credential itself: it is what the game keys a
     /// player's persistent identity on, so it must survive a re-login (see the remarks there).
+    /// When a title supplies a client-chosen <paramref name="requestedUserId"/> alongside its verified
+    /// credential (e.g. Hello Kitty Island Adventure's <c>userId=&lt;stableId&gt;</c> custom-auth param,
+    /// which the host writes into <c>CustomRoomProperties["RoomOwner"]</c> and guests match against
+    /// <c>Player.UserId</c>), that id is honoured unless already claimed by a different OpenPak identity.
     /// </summary>
-    public string Register(string identity)
+    public string Register(string identity, string? requestedUserId = null)
     {
+        if (IsSafeUserId(requestedUserId))
+        {
+            var wanted = requestedUserId!;
+            var stable = StableKey(identity);
+            var existing = _identities.GetOrAdd(wanted, identity);
+            if (string.Equals(StableKey(existing), stable, StringComparison.Ordinal))
+            {
+                _identities[wanted] = identity;
+                return wanted;
+            }
+        }
         var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(StableKey(identity))))[..32];
         var userId = $"openpak:{hash}";
         _identities[userId] = identity;
         return userId;
+    }
+
+    private static bool IsSafeUserId(string? value)
+    {
+        if (string.IsNullOrEmpty(value) || value.Length > 128) return false;
+        foreach (var ch in value)
+            if (ch < 0x21 || ch > 0x7E) return false;
+        return true;
+    }
+
+    /// <summary>Reads a client-requested <c>userId=&lt;id&gt;</c> parameter from Photon custom-auth
+    /// query params (used by Hello Kitty Island Adventure alongside <c>zz_token</c>).</summary>
+    public static string? ExtractRequestedUserId(string authenticationParams)
+    {
+        foreach (var part in authenticationParams.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var equals = part.IndexOf('=');
+            if (equals <= 0) continue;
+            var key = part[..equals];
+            if (!string.Equals(key, "userId", StringComparison.OrdinalIgnoreCase)) continue;
+            var value = Uri.UnescapeDataString(part[(equals + 1)..]).Trim();
+            if (IsSafeUserId(value)) return value;
+        }
+        return null;
     }
 
     /// <summary>Account erasure: forgets the credential behind a userId.</summary>

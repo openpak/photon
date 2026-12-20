@@ -14,6 +14,7 @@ OpenPak's Photon Server.
 | Game | Network | Title ID | Module |
 | --- | --- | --- | --- |
 | [Outbound](https://openpak.org/titles#t-1) | Nintendo Switch | `0100ED9024EB8000` | Fusion Shared |
+| [Hello Kitty Island Adventure](https://openpak.org/titles#t-72360) | Nintendo Switch | `010027901C89C000` | Photon Realtime (AppId `e13ef260-0318-4b36-8a4d-1dbc151f75f3`) |
 | [Moving Out](https://openpak.org/titles) | Nintendo Switch | `0100C4C00E73E000` | PUN 2 |
 | [We Were Here](https://openpak.org/titles#t-72382) | Nintendo Switch | — | Fusion |
 | [Stumble Guys](https://openpak.org/titles#t-72378) | Nintendo Switch | — | Quantum 2 |

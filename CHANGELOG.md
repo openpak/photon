@@ -5,6 +5,12 @@ of truth; this file is the readable summary.
 
 ## Unreleased
 
+- Hello Kitty Island Adventure (`v3.1.8`, AppId `e13ef260-0318-4b36-8a4d-1dbc151f75f3`) Photon Realtime compatibility & Rewards metrics:
+  - Preserve client-requested `userId=` custom-auth parameter in `AccountIdentityRegistry` (when paired with a verified OpenPak Switch credential and not claimed by another account) so host `CustomRoomProperties["RoomOwner"]` matches `Player.UserId`.
+  - Support `RoomOptions.PublishUserId` (param `239`) by persisting `ActorProperty.UserId` (`253`) and returning populated `PlayerProperties` (`249`) on `CreateGame`/`JoinGame` responses and `EvJoin` (`255`).
+  - Support `RoomOptionFlags.BroadcastPropsChangeToAll` (param `191`, bit `0x20`) in `OpSetProperties` and stamp `ActorNr` (`254`) on `EvPropertiesChanged`.
+  - Stamp `ActorNr` (`254`) on relayed `OpRaiseEvent` events and honor `TargetActors` (`252`) and `ReceiverGroup` (`246`) so Netcode-over-Photon packets (`EventCode = 2`) reach the intended peer with the real sender actor ID.
+  - Emit HKIA Rewards metrics (`hkia_sessions_hosted` for room owner and `hkia_sessions_visited` for guests) alongside `game_sessions.hello-kitty-island-adventure` from verified Photon room state.
 - Outbound `v10.0.1` (`1.3.7`, raw `655360`) review & room lifecycle hardening:
   - Clear friend presence via `nx-baas /internal/photon-room-leave` when a room host leaves or disconnects (both direct home rooms and federated region-node rooms) so closed sessions no longer advertise as joinable.
   - Evict empty dynamic rooms from `RoomRegistry` on leave and omit 0-player rooms from `BuildFusionSessionLobbyEvent`, preventing stale lobby advertisements and ensuring re-hosted room codes start clean at actor 1.

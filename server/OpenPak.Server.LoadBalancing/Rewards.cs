@@ -491,11 +491,16 @@ public sealed class RewardsWatcher
             inc.LastLive = now;
             var subjects = new List<string>();
             string? hostSubject = null;
+            string? roomOwnerUserId = room.GameProperties.TryGetValue("RoomOwner", out var rawOwner) && rawOwner is string ownerStr && ownerStr.Length > 0
+                ? ownerStr : null;
+            string? ownerSubject = null;
             foreach (var (actor, uid) in actorUsers)
             {
                 if (await SubjectAsync(uid, now).ConfigureAwait(false) is not { } s) continue;
                 if (!subjects.Contains(s)) subjects.Add(s);
                 if (actor == 1) hostSubject = s;
+                if (roomOwnerUserId is not null && string.Equals(uid, roomOwnerUserId, StringComparison.Ordinal))
+                    ownerSubject = s;
             }
             rooms.Add(new ClockRoom(inc.Id, metric, subjects));
 
@@ -511,6 +516,19 @@ public sealed class RewardsWatcher
                 if (room.GameProperties.TryGetValue("scene", out var rawScene) && rawScene is string sceneName
                     && OutboundBiome(sceneName) is { } biome)
                     rooms.Add(new ClockRoom($"biome:{biome}:{inc.Id}", "outbound_biomes_visited", subjects, EventKey: biome, MinPlayers: 2));
+            }
+            // Hello Kitty Island Adventure Rewards metrics derived solely from verified Photon room state:
+            // island visits hosted (RoomOwner / actor 1) and friend islands visited (guests) with >=2 mapped players.
+            else if (metric == "game_sessions.hello-kitty-island-adventure" && subjects.Count >= 2)
+            {
+                var hkiaHost = ownerSubject ?? hostSubject;
+                if (!string.IsNullOrEmpty(hkiaHost))
+                {
+                    rooms.Add(new ClockRoom($"hkia-host:{inc.Id}", "hkia_sessions_hosted", new[] { hkiaHost }, EventKey: inc.Id, MinPlayers: 1));
+                    var guests = subjects.Where(s => !string.Equals(s, hkiaHost, StringComparison.Ordinal)).ToList();
+                    if (guests.Count > 0)
+                        rooms.Add(new ClockRoom($"hkia-visit:{inc.Id}", "hkia_sessions_visited", guests, EventKey: inc.Id, MinPlayers: 1));
+                }
             }
         }
         foreach (var k in _incarnation.Where(kv => now - kv.Value.LastLive > Forget).Select(kv => kv.Key).ToList())

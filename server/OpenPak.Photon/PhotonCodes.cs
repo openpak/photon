@@ -64,6 +64,7 @@ public static class PhotonCodes
         public const byte Data = 245;                // CustomEventContent (the event payload hashtable)
         public const byte Code = 244;                // the event code an OpRaiseEvent carries
         public const byte CleanupCacheOnLeave = 241;
+        public const byte PublishUserId = 239;       // RoomOptions.PublishUserId (echoes actor UserId in ActorProperties[253])
         public const byte Address = 230;             // server address handed back on auth/create
         public const byte UserId = 225;
         public const byte ApplicationId = 224;
@@ -76,6 +77,22 @@ public static class PhotonCodes
         public const byte MasterClientId = 203;      // EvLeave: the room's new master when the leaver was master
         public const byte LobbyName = 213;           // OpJoinLobby: the named/typed lobby to join (e.g. a Fusion session-code lobby)
         public const byte LobbyType = 212;
+        public const byte RoomOptionFlags = 191;     // bitmask: 0x10 DeleteNullProperties, 0x20 BroadcastPropsChangeToAll
+    }
+
+    /// <summary>Bit flags in <see cref="Param.RoomOptionFlags"/> (param 191).</summary>
+    public static class RoomOptionFlag
+    {
+        public const int DeleteNullProperties = 0x10;
+        public const int BroadcastPropsChangeToAll = 0x20;
+    }
+
+    /// <summary>Well-known byte keys inside a player's ActorProperties hashtable.</summary>
+    public static class ActorProperty
+    {
+        public const byte PlayerName = 255;
+        public const byte IsInactive = 254;
+        public const byte UserId = 253;
     }
 
     /// <summary>Well-known byte keys inside a room's GameProperties hashtable (lobby browser slots read these).</summary>

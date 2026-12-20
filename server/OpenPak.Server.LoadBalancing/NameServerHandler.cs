@@ -146,6 +146,7 @@ public sealed class NameServerHandler : IOperationHandler
             && rawParams is string authenticationParams
             && AccountIdentityRegistry.ExtractToken(authenticationParams) is { } openpakIdentity)
         {
+            var requestedUserId = AccountIdentityRegistry.ExtractRequestedUserId(authenticationParams);
             if (_nodes is { RequiresLink: true })
             {
                 if (_keys.IsShippedDefault && !_isLan(peer.Remote))
@@ -154,7 +155,7 @@ public sealed class NameServerHandler : IOperationHandler
                                            "a verified identity would be forgeable. Set a strong Server.Secret.");
                     peer.SendResponse(Fail(op, "Server is not configured for public authentication")); return;
                 }
-                var userId = _accountIdentities.Register(openpakIdentity);
+                var userId = _accountIdentities.Register(openpakIdentity, requestedUserId);
                 // The Master needs the country by the time this peer creates a room; ask now.
                 _ = _nodes.PrefetchCountryAsync(userId, openpakIdentity, peer.Remote.Address);
                 _ = RespondUnlessBanned(peer, userId, openpakIdentity, _nodes, op);
@@ -162,7 +163,7 @@ public sealed class NameServerHandler : IOperationHandler
             }
             if (_allowAnonymousLan && _isLan(peer.Remote))
             {
-                var userId = _accountIdentities.Register(openpakIdentity);
+                var userId = _accountIdentities.Register(openpakIdentity, requestedUserId);
                 if (_nodes is null)
                 {
                     Respond(peer, userId, verified: false, op);

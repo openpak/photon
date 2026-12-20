@@ -19,6 +19,10 @@ public sealed class Room
 
     /// <summary>The AppVersion (param 220) of the clients this room belongs to; empty when they sent none.</summary>
     public string AppVersion { get; init; } = "";
+    /// <summary>Whether the room creator asked Photon to publish each actor's UserId in ActorProperties[253].</summary>
+    public bool PublishUserId { get; set; }
+    /// <summary>Whether OpSetProperties broadcasts EvPropertiesChanged back to the sender too (RoomOptionFlags 0x20).</summary>
+    public bool BroadcastPropsChangeToAll { get; set; }
     public Dictionary<byte, object> Properties { get; } = new();
     public List<int> ActorNumbers { get; } = new();
     private int _nextActor;
@@ -114,6 +118,24 @@ public sealed class Room
         lock (_propsLock)
             return _actorProps.TryGetValue(actorNr, out var ap)
                 ? new Dictionary<object, object>(ap) : new Dictionary<object, object>();
+    }
+
+    /// <summary>Snapshot of all active actors' player properties, keyed by actor number (Photon's
+    /// JoinGame/CreateGame response ParameterCode.PlayerProperties = 249 shape).</summary>
+    public Dictionary<int, Dictionary<object, object>> AllActorProperties()
+    {
+        int[] actors;
+        lock (ActorNumbers) actors = ActorNumbers.ToArray();
+        var result = new Dictionary<int, Dictionary<object, object>>();
+        lock (_propsLock)
+        {
+            foreach (var actor in actors)
+            {
+                if (_actorProps.TryGetValue(actor, out var ap) && ap.Count > 0)
+                    result[actor] = new Dictionary<object, object>(ap);
+            }
+        }
+        return result;
     }
 }
 
