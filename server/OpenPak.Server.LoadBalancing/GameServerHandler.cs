@@ -197,6 +197,18 @@ public sealed class GameServerHandler : IOperationHandler, IInitTokenHandler
         if (remaining.Length > 0 && state.Actor < remaining.Min()) leave.Parameters[PLeaveMasterClientId] = remaining.Min();
         session.RelayFrom(state.Actor, leave);
         session.Leave(state.Actor);
+        if (state.IsClientServerTopology)
+        {
+            if (remaining.Length == 0)
+            {
+                session.FusionHostActor = 0;
+                session.FusionTopology = null;
+            }
+            else if (state.Actor == session.FusionHostActor)
+            {
+                session.FusionHostActor = remaining.Min();
+            }
+        }
         var left = _registry.Find(state.RoomKey);
         left?.RemoveActor(state.Actor);
         if (state.Actor == 1) _roomLeft?.Invoke(peer, state.RoomName);

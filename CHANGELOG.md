@@ -5,6 +5,9 @@ of truth; this file is the readable summary.
 
 ## Unreleased
 
+- Moving Out 2 (`v1.3.315`, AppId `650d98d6-15a5-4d4d-ab55-542bf261e522`) Fusion ClientServer room lifecycle hardening (openpak/prds#675):
+  - Promote `RoomSession.FusionHostActor` to the lowest remaining actor (matching `MasterClientId`) when a ClientServer host leaves while clients remain, and reset `FusionHostActor` and `FusionTopology` when the room empties.
+  - Add 4-player ClientServer join/ReflexiveInfo/Event-101 relay and host-leave promotion tests in `FusionTopologyTests`.
 - Hello Kitty Island Adventure (`v3.1.8`, AppId `e13ef260-0318-4b36-8a4d-1dbc151f75f3`) Photon Realtime compatibility & Rewards metrics:
   - Preserve client-requested `userId=` custom-auth parameter in `AccountIdentityRegistry` (when paired with a verified OpenPak Switch credential and not claimed by another account) so host `CustomRoomProperties["RoomOwner"]` matches `Player.UserId`.
   - Support `RoomOptions.PublishUserId` (param `239`) by persisting `ActorProperty.UserId` (`253`) and returning populated `PlayerProperties` (`249`) on `CreateGame`/`JoinGame` responses and `EvJoin` (`255`).

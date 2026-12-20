@@ -247,6 +247,86 @@ public class FusionTopologyTests
         Assert.Contains(sends, s => s.Commands.Any(c => c.CommandType == NCommand.Acknowledge));
     }
 
+    /// Full 4-player Moving Out 2 ClientServer session: host (actor 1) + 3 clients (actors 2..4)
+    /// join, each client exchanges ReflexiveInfo with the host and receives Start(RemoteServerId=1),
+    /// and Event 101 data relays bidirectionally between host and each client.
+    [Fact]
+    public void ClientServerFourPlayerJoinIntroducesAndRelaysData()
+    {
+        var (h, reg) = NewHandler();
+        var host = Joined(h, "s-mo2-crew", out var hostRaised);
+        Fusion(h, host, RealJoinRequest);
+        Fusion(h, host, new byte[] { FusionProtocol.MsgIdNetworkConfigSync, 1 });
+
+        var clients = new List<(PeerConnection Peer, List<EventData> Raised, int Actor)>();
+        for (int i = 0; i < 3; i++)
+        {
+            var client = Joined(h, "s-mo2-crew", out var raised);
+            var state = Assert.IsType<PeerRoomState>(client.Tag);
+            Assert.True(state.IsClientServerTopology);
+
+            hostRaised.Clear();
+            raised.Clear();
+
+            Fusion(h, client, RealJoinRequest);
+            Fusion(h, client, new byte[] { FusionProtocol.MsgIdNetworkConfigSync, 1 });
+            Fusion(h, client, new byte[] { FusionProtocol.MsgIdReflexiveInfo, 1 });
+
+            // Client got Start + host's ReflexiveInfo; host got client's ReflexiveInfo.
+            Assert.Contains(raised, e => IsFusionMessage(e, 5));
+            Assert.Contains(raised, e => IsFusionMessage(e, FusionProtocol.MsgIdReflexiveInfo));
+            Assert.Contains(hostRaised, e => IsFusionMessage(e, FusionProtocol.MsgIdReflexiveInfo));
+
+            clients.Add((client, raised, state.Actor));
+        }
+
+        // Bidirectional Event 101 relay between client 4 and host (actor 1).
+        var (c4, c4Raised, c4Actor) = clients[2];
+        hostRaised.Clear();
+        c4Raised.Clear();
+        h.OnOperationRequest(c4, new OperationRequest(253, new Dictionary<byte, object>
+        {
+            { 244, FusionRelayProtocol.DataEventCode },
+            { 245, new byte[] { 0x01, 0x02, 0x03 } },
+            { 252, new[] { 1 } },
+        }));
+        Assert.Contains(hostRaised, e => e.Code == FusionRelayProtocol.DataEventCode
+            && (int)e.Parameters[254] == c4Actor);
+
+        h.OnOperationRequest(host, new OperationRequest(253, new Dictionary<byte, object>
+        {
+            { 244, FusionRelayProtocol.DataEventCode },
+            { 245, new byte[] { 0x04, 0x05 } },
+            { 252, new[] { c4Actor } },
+        }));
+        Assert.Contains(c4Raised, e => e.Code == FusionRelayProtocol.DataEventCode
+            && (int)e.Parameters[254] == 1);
+    }
+
+    /// When a ClientServer host leaves while clients remain, FusionHostActor promotes to the lowest
+    /// remaining actor (matching MasterClientId); when the room empties, topology/host reset cleanly.
+    [Fact]
+    public void ClientServerHostLeavePromotesAndResetsWhenEmpty()
+    {
+        var (h, reg) = NewHandler();
+        var host = Joined(h, "s-mo2-mig", out _);
+        var c2 = Joined(h, "s-mo2-mig", out _);
+        var c3 = Joined(h, "s-mo2-mig", out _);
+
+        var session = reg.Session("s-mo2-mig");
+        Assert.Equal(1, session.FusionHostActor);
+
+        h.OnDisconnect(host);
+        Assert.Equal(2, session.FusionHostActor);
+
+        h.OnDisconnect(c2);
+        Assert.Equal(3, session.FusionHostActor);
+
+        h.OnDisconnect(c3);
+        Assert.Equal(0, session.FusionHostActor);
+        Assert.Null(session.FusionTopology);
+    }
+
     private sealed class RecordingHandler(List<string> order) : IOperationHandler
     {
         public void OnConnect(PeerConnection peer) => order.Add("work");
